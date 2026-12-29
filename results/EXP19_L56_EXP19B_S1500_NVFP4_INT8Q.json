@@ -1,0 +1,11 @@
+{
+  "exp_id": "EXP15_LARGE_LATTICE",
+  "L": 56,
+  "mode": "gr_only",
+  "V": 9834496,
+  "vol_ratio_vs_32": 9.37891,
+  "plaq": 0,
+  "rows": [
+    {"method": "L56_EXP19B_S1500_NVFP4_INT8Q", "L": 56, "kappa": 0.1602, "iters": 47, "setup_s": 3.10787, "solve_s": 18.6783, "wall_1rhs_s": 21.7862, "wall_12rhs_s": 227.247, "res": 9.77915e-07, "pass": true, "mem_avail_gb": 67.6787}
+  ]
+}

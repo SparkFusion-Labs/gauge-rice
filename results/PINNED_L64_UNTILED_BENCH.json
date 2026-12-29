@@ -1,0 +1,17 @@
+{
+  "quda_commit": "c8e10c3cba5c1313d98d0f43f74f272d3d2ad412",
+  "L": 64,
+  "config_path": "<local_data>/hmc_64x4_phys_k1602_hb/checkpoint.bin",
+  "config_source": "untiled",
+  "avg_plaquette": 0.54949961,
+  "weights": "./weights/exp19b_contender16_rope_1500.grice",
+  "rows": [
+    {"suite": "A_exact_fp64_mdagm", "op_prec": "M_ee^dag M_ee (FP64 outer)", "method": "QUDA_EO_CG_FP32", "kappa": 0.1602, "tol": 1e-08, "iters": 321, "outer_cycles": 0, "setup_s": 0, "solve_s": 52.220516, "wall_s": 52.220516, "true_res": 9.7176676e-09, "rel_diff_vs_quda": -1, "peak_ram_gib": 59.87772, "pass": true},
+    {"suite": "A_exact_fp64_mdagm", "op_prec": "M_ee^dag M_ee (FP64 outer)", "method": "QUDA_EO_CG_FP16", "kappa": 0.1602, "tol": 1e-08, "iters": 321, "outer_cycles": 0, "setup_s": 0, "solve_s": 31.960997, "wall_s": 31.960997, "true_res": 9.8143244e-09, "rel_diff_vs_quda": -1, "peak_ram_gib": 60.741295, "pass": true},
+    {"suite": "A_exact_fp64_mdagm", "op_prec": "M_ee^dag M_ee (FP64 outer)", "method": "GR_FP8U_FP16S_FP4P", "kappa": 0.1602, "tol": 1e-08, "iters": 31, "outer_cycles": 2, "setup_s": 6.2420057, "solve_s": 34.931614, "wall_s": 41.17362, "true_res": 1.0959125e-09, "rel_diff_vs_quda": -1, "peak_ram_gib": 98.154125, "pass": true},
+    {"suite": "A_exact_fp64_mdagm", "op_prec": "M_ee^dag M_ee (FP64 outer)", "method": "GR_FP4U_INT8Q_FP4P", "kappa": 0.1602, "tol": 1e-08, "iters": 34, "outer_cycles": 2, "setup_s": 6.2274274, "solve_s": 26.672494, "wall_s": 32.899921, "true_res": 1.281981e-09, "rel_diff_vs_quda": -1, "peak_ram_gib": 97.134846, "pass": true},
+    {"suite": "B_direct_fp32_D", "op_prec": "Direct D (FP32)", "method": "QUDA_EO_BiCGStab_FP32", "kappa": 0.1602, "tol": 1e-06, "iters": 65, "outer_cycles": 0, "setup_s": 0, "solve_s": 12.503638, "wall_s": 12.503638, "true_res": 8.5757154e-07, "rel_diff_vs_quda": -1, "peak_ram_gib": 42.275909, "pass": true},
+    {"suite": "B_direct_fp32_D", "op_prec": "Direct D (FP32)", "method": "GR_FP8U_FP16S_FP4P", "kappa": 0.1602, "tol": 1e-06, "iters": 9, "outer_cycles": 1, "setup_s": 6.2877481, "solve_s": 7.9115515, "wall_s": 14.1993, "true_res": 4.452159e-07, "rel_diff_vs_quda": -1, "peak_ram_gib": 67.467422, "pass": true},
+    {"suite": "B_direct_fp32_D", "op_prec": "Direct D (FP32)", "method": "GR_FP4U_INT8Q_FP4P", "kappa": 0.1602, "tol": 1e-06, "iters": 10, "outer_cycles": 1, "setup_s": 6.3039233, "solve_s": 7.1898763, "wall_s": 13.4938, "true_res": 3.7785463e-07, "rel_diff_vs_quda": -1, "peak_ram_gib": 66.369579, "pass": true}
+  ]
+}

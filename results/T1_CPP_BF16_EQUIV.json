@@ -1,0 +1,13 @@
+{
+  "test": "T1_CPP_BF16_EQUIV",
+  "model": "EXP19B_CONTENDER16_ROPE_1500",
+  "L": 32,
+  "kappa": 0.1601,
+  "setup_ms": 757.042,
+  "solve_ms": 5717.5,
+  "iters": 47,
+  "true_res": 7.9843e-07,
+  "converged": true,
+  "eps_equiv_bf16": 0.00355946,
+  "pass": true
+}

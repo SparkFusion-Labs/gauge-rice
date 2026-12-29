@@ -1,0 +1,24 @@
+{
+  "quda_commit": "c8e10c3cba5c1313d98d0f43f74f272d3d2ad412",
+  "L": 64,
+  "config_path": "<local_data>/campaign-32x4/chain-below-1/configs/cfg_004450.bin",
+  "config_source": "tiled_32",
+  "avg_plaquette": 0.56975497,
+  "weights": "./weights/exp19b_contender16_rope_1500.grice",
+  "rows": [
+    {"suite": "A_exact_fp64_mdagm", "op_prec": "M_ee^dag M_ee (FP64 outer)", "method": "QUDA_EO_CG_FP32", "kappa": 0.1601, "tol": 1e-08, "iters": 5435, "outer_cycles": 0, "setup_s": 0, "solve_s": 826.65034, "wall_s": 826.65034, "true_res": 9.9943958e-09, "rel_diff_vs_quda": -1, "peak_ram_gib": 60.256386, "pass": true},
+    {"suite": "A_exact_fp64_mdagm", "op_prec": "M_ee^dag M_ee (FP64 outer)", "method": "QUDA_EO_CG_FP16", "kappa": 0.1601, "tol": 1e-08, "iters": 6408, "outer_cycles": 0, "setup_s": 0, "solve_s": 570.12033, "wall_s": 570.12033, "true_res": 9.2036163e-09, "rel_diff_vs_quda": -1, "peak_ram_gib": 60.657486, "pass": true},
+    {"suite": "A_exact_fp64_mdagm", "op_prec": "M_ee^dag M_ee (FP64 outer)", "method": "GR_FP8U_FP16S_FP4P", "kappa": 0.1601, "tol": 1e-08, "iters": 292, "outer_cycles": 3, "setup_s": 6.1797182, "solve_s": 257.61724, "wall_s": 263.79696, "true_res": 1.4726525e-11, "rel_diff_vs_quda": -1, "peak_ram_gib": 98.177158, "pass": true},
+    {"suite": "A_exact_fp64_mdagm", "op_prec": "M_ee^dag M_ee (FP64 outer)", "method": "GR_FP4U_INT8Q_FP4P", "kappa": 0.1601, "tol": 1e-08, "iters": 413, "outer_cycles": 3, "setup_s": 6.1946869, "solve_s": 306.65615, "wall_s": 312.85083, "true_res": 1.274102e-11, "rel_diff_vs_quda": -1, "peak_ram_gib": 97.110458, "pass": true},
+    {"suite": "A_exact_fp64_mdagm", "op_prec": "M_ee^dag M_ee (FP64 outer)", "method": "QUDA_EO_CG_FP32", "kappa": 0.1602, "tol": 1e-08, "iters": 7562, "outer_cycles": 0, "setup_s": 0, "solve_s": 1148.7192, "wall_s": 1148.7192, "true_res": 9.9870649e-09, "rel_diff_vs_quda": -1, "peak_ram_gib": 60.87056, "pass": true},
+    {"suite": "A_exact_fp64_mdagm", "op_prec": "M_ee^dag M_ee (FP64 outer)", "method": "QUDA_EO_CG_FP16", "kappa": 0.1602, "tol": 1e-08, "iters": 8000, "outer_cycles": 0, "setup_s": 0, "solve_s": 710.17175, "wall_s": 710.17175, "true_res": 6.2219431e-08, "rel_diff_vs_quda": -1, "peak_ram_gib": 60.879715, "pass": false},
+    {"suite": "A_exact_fp64_mdagm", "op_prec": "M_ee^dag M_ee (FP64 outer)", "method": "GR_FP8U_FP16S_FP4P", "kappa": 0.1602, "tol": 1e-08, "iters": 430, "outer_cycles": 3, "setup_s": 6.1871052, "solve_s": 384.80036, "wall_s": 390.98747, "true_res": 3.2875334e-11, "rel_diff_vs_quda": -1, "peak_ram_gib": 98.195335, "pass": true},
+    {"suite": "A_exact_fp64_mdagm", "op_prec": "M_ee^dag M_ee (FP64 outer)", "method": "GR_FP4U_INT8Q_FP4P", "kappa": 0.1602, "tol": 1e-08, "iters": 491, "outer_cycles": 3, "setup_s": 6.223612, "solve_s": 361.84022, "wall_s": 368.06383, "true_res": 2.1962618e-11, "rel_diff_vs_quda": -1, "peak_ram_gib": 97.101318, "pass": true},
+    {"suite": "B_direct_fp32_D", "op_prec": "Direct D (FP32)", "method": "QUDA_EO_BiCGStab_FP32", "kappa": 0.1601, "tol": 1e-06, "iters": 596, "outer_cycles": 0, "setup_s": 0, "solve_s": 103.95496, "wall_s": 103.95496, "true_res": 9.4681293e-07, "rel_diff_vs_quda": -1, "peak_ram_gib": 42.306705, "pass": true},
+    {"suite": "B_direct_fp32_D", "op_prec": "Direct D (FP32)", "method": "GR_FP8U_FP16S_FP4P", "kappa": 0.1601, "tol": 1e-06, "iters": 50, "outer_cycles": 1, "setup_s": 6.2452838, "solve_s": 43.104654, "wall_s": 49.349938, "true_res": 7.8828327e-07, "rel_diff_vs_quda": -1, "peak_ram_gib": 67.422073, "pass": true},
+    {"suite": "B_direct_fp32_D", "op_prec": "Direct D (FP32)", "method": "GR_FP4U_INT8Q_FP4P", "kappa": 0.1601, "tol": 1e-06, "iters": 68, "outer_cycles": 1, "setup_s": 6.2583378, "solve_s": 47.902232, "wall_s": 54.16057, "true_res": 6.4827873e-07, "rel_diff_vs_quda": -1, "peak_ram_gib": 66.351822, "pass": true},
+    {"suite": "B_direct_fp32_D", "op_prec": "Direct D (FP32)", "method": "QUDA_EO_BiCGStab_FP32", "kappa": 0.1602, "tol": 1e-06, "iters": 720, "outer_cycles": 0, "setup_s": 0, "solve_s": 125.07108, "wall_s": 125.07108, "true_res": 9.4732655e-07, "rel_diff_vs_quda": -1, "peak_ram_gib": 42.282669, "pass": true},
+    {"suite": "B_direct_fp32_D", "op_prec": "Direct D (FP32)", "method": "GR_FP8U_FP16S_FP4P", "kappa": 0.1602, "tol": 1e-06, "iters": 65, "outer_cycles": 1, "setup_s": 6.2539122, "solve_s": 55.873074, "wall_s": 62.126986, "true_res": 9.4770894e-07, "rel_diff_vs_quda": -1, "peak_ram_gib": 67.478531, "pass": true},
+    {"suite": "B_direct_fp32_D", "op_prec": "Direct D (FP32)", "method": "GR_FP4U_INT8Q_FP4P", "kappa": 0.1602, "tol": 1e-06, "iters": 87, "outer_cycles": 1, "setup_s": 6.2090673, "solve_s": 61.539735, "wall_s": 67.748802, "true_res": 9.2767306e-07, "rel_diff_vs_quda": -1, "peak_ram_gib": 66.385319, "pass": true}
+  ]
+}

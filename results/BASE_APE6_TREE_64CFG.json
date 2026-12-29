@@ -1,0 +1,97 @@
+{
+  "exp_id": "BASE_APE6_TREE_64CFG",
+  "Nc": 12,
+  "n_ape": 6,
+  "n_eval_configs": 64,
+  "n_hmc_configs": 16,
+  "eps_equiv": 1.2146103655708428e-06,
+  "ib_ratio": 1.0,
+  "direct_D": {
+    "0.1560": {
+      "iters_mean": 14.25,
+      "iters_std": 0.53,
+      "setup_ms": 107.24,
+      "nn_ms": 0.0,
+      "assem_ms": 83.2,
+      "solve_ms_mean": 851.53,
+      "solve_ms_std": 32.43,
+      "total_1rhs_ms": 958.77,
+      "total_12rhs_ms": 10325.59,
+      "max_true_res": 9.965970093617216e-07,
+      "converged_frac": 1.0
+    },
+    "0.1580": {
+      "iters_mean": 21.72,
+      "iters_std": 0.82,
+      "setup_ms": 106.43,
+      "nn_ms": 0.0,
+      "assem_ms": 82.35,
+      "solve_ms_mean": 1291.37,
+      "solve_ms_std": 49.25,
+      "total_1rhs_ms": 1397.8,
+      "total_12rhs_ms": 15602.87,
+      "max_true_res": 9.983589279727312e-07,
+      "converged_frac": 1.0
+    },
+    "0.1595": {
+      "iters_mean": 44.22,
+      "iters_std": 2.83,
+      "setup_ms": 106.6,
+      "nn_ms": 0.0,
+      "assem_ms": 82.42,
+      "solve_ms_mean": 2619.71,
+      "solve_ms_std": 167.75,
+      "total_1rhs_ms": 2726.31,
+      "total_12rhs_ms": 31543.15,
+      "max_true_res": 9.967882306227693e-07,
+      "converged_frac": 1.0
+    },
+    "0.1601": {
+      "iters_mean": 91.17,
+      "iters_std": 15.24,
+      "setup_ms": 106.65,
+      "nn_ms": 0.0,
+      "assem_ms": 82.47,
+      "solve_ms_mean": 5388.27,
+      "solve_ms_std": 894.25,
+      "total_1rhs_ms": 5494.92,
+      "total_12rhs_ms": 64765.9,
+      "max_true_res": 1.433680699847173e-05,
+      "converged_frac": 0.9219
+    }
+  },
+  "hmc_normop": {
+    "0.1560": {
+      "iters_mean": 32.06,
+      "iters_std": 0.66,
+      "solve_ms_mean": 1919.68,
+      "solve_ms_std": 38.14,
+      "total_1rhs_hmc_ms": 2026.93,
+      "max_true_res": 9.700379450805485e-07
+    },
+    "0.1580": {
+      "iters_mean": 109.06,
+      "iters_std": 42.81,
+      "solve_ms_mean": 6849.79,
+      "solve_ms_std": 2812.42,
+      "total_1rhs_hmc_ms": 6956.22,
+      "max_true_res": 1.1457208302090294e-06
+    },
+    "0.1595": {
+      "iters_mean": 163.5,
+      "iters_std": 2.76,
+      "solve_ms_mean": 10052.96,
+      "solve_ms_std": 163.58,
+      "total_1rhs_hmc_ms": 10159.56,
+      "max_true_res": 5.080775281385286e-06
+    },
+    "0.1601": {
+      "iters_mean": 208.69,
+      "iters_std": 13.37,
+      "solve_ms_mean": 12362.03,
+      "solve_ms_std": 784.69,
+      "total_1rhs_hmc_ms": 12468.68,
+      "max_true_res": 0.0003417764964979142
+    }
+  }
+}

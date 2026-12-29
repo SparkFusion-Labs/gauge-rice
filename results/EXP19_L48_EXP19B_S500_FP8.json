@@ -1,0 +1,13 @@
+{
+  "exp_id": "EXP15_LARGE_LATTICE",
+  "L": 48,
+  "mode": "gr_only",
+  "V": 5308416,
+  "vol_ratio_vs_32": 5.0625,
+  "plaq": 0,
+  "rows": [
+    {"method": "L48_EXP19B_S500_FP8", "L": 48, "kappa": 0.1595, "iters": 18, "setup_s": 1.7205, "solve_s": 4.44138, "wall_1rhs_s": 6.16188, "wall_12rhs_s": 55.0171, "res": 9.05651e-07, "pass": true, "mem_avail_gb": 87.944},
+    {"method": "L48_EXP19B_S500_FP8", "L": 48, "kappa": 0.1601, "iters": 29, "setup_s": 1.51519, "solve_s": 7.12315, "wall_1rhs_s": 8.63834, "wall_12rhs_s": 86.9929, "res": 8.39645e-07, "pass": true, "mem_avail_gb": 88.029},
+    {"method": "L48_EXP19B_S500_FP8", "L": 48, "kappa": 0.1602, "iters": 33, "setup_s": 1.51669, "solve_s": 8.09799, "wall_1rhs_s": 9.61468, "wall_12rhs_s": 98.6925, "res": 8.90594e-07, "pass": true, "mem_avail_gb": 88.0965}
+  ]
+}

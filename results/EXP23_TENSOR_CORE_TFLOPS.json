@@ -1,0 +1,9 @@
+{
+  "weights": "./weights/exp19b_contender16_rope_1500.grice",
+  "gemm_precision": "CUDA_R_16BF (BF16 Tensor Cores, CUBLAS_COMPUTE_32F)",
+  "results": [
+    {"L": 32, "Lb": 8, "Nb": 4096, "V": 1048576, "d_model": 384, "depth": 8, "heads": 8, "d_ff": 1056, "d_fine": 32, "n_out30": 240, "gemm_tflop": 0.181802, "attn_tflop": 0.00161061, "total_nn_tflop": 0.183413, "gemm_ms": 6.6985, "gemm_bf16_tflops": 27.1407, "uformer_fwd_ms": 111.927, "uformer_e2e_tflops": 1.63869, "gemm_time_frac": 0.0598473},
+    {"L": 48, "Lb": 12, "Nb": 20736, "V": 5308416, "d_model": 384, "depth": 8, "heads": 8, "d_ff": 1056, "d_fine": 32, "n_out30": 240, "gemm_tflop": 0.920373, "attn_tflop": 0.0122306, "total_nn_tflop": 0.932604, "gemm_ms": 40.2666, "gemm_bf16_tflops": 22.857, "uformer_fwd_ms": 574.158, "uformer_e2e_tflops": 1.6243, "gemm_time_frac": 0.0701317},
+    {"L": 64, "Lb": 16, "Nb": 65536, "V": 16777216, "d_model": 384, "depth": 8, "heads": 8, "d_ff": 1056, "d_fine": 32, "n_out30": 240, "gemm_tflop": 2.90883, "attn_tflop": 0.0515396, "total_nn_tflop": 2.96037, "gemm_ms": 129.147, "gemm_bf16_tflops": 22.5234, "uformer_fwd_ms": 1786.41, "uformer_e2e_tflops": 1.65716, "gemm_time_frac": 0.0722943}
+  ]
+}

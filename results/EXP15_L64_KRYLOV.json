@@ -1,0 +1,16 @@
+{
+  "exp_id": "EXP15_LARGE_LATTICE",
+  "L": 64,
+  "mode": "krylov_only",
+  "V": 16777216,
+  "vol_ratio_vs_32": 16,
+  "plaq": 0.569755,
+  "rows": [
+    {"method": "QUDA_EO_CG", "L": 64, "kappa": 0.1595, "iters": 784, "setup_s": 0, "solve_s": 65.1682, "wall_1rhs_s": 65.1682, "wall_12rhs_s": 782.019, "res": 9.96944e-07, "pass": true, "mem_avail_gb": 63.8795},
+    {"method": "QUDA_EO_BiCGstab", "L": 64, "kappa": 0.1595, "iters": 318, "setup_s": 0, "solve_s": 32.1691, "wall_1rhs_s": 32.1691, "wall_12rhs_s": 386.029, "res": 8.81527e-07, "pass": true, "mem_avail_gb": 63.8957},
+    {"method": "QUDA_EO_CG", "L": 64, "kappa": 0.1601, "iters": 1941, "setup_s": 0, "solve_s": 157.894, "wall_1rhs_s": 157.894, "wall_12rhs_s": 1894.73, "res": 9.17127e-07, "pass": true, "mem_avail_gb": 63.8959},
+    {"method": "QUDA_EO_BiCGstab", "L": 64, "kappa": 0.1601, "iters": 608, "setup_s": 0, "solve_s": 60.6254, "wall_1rhs_s": 60.6254, "wall_12rhs_s": 727.505, "res": 9.08375e-07, "pass": true, "mem_avail_gb": 63.8952},
+    {"method": "QUDA_EO_CG", "L": 64, "kappa": 0.1602, "iters": 2552, "setup_s": 0, "solve_s": 207.414, "wall_1rhs_s": 207.414, "wall_12rhs_s": 2488.97, "res": 9.80776e-07, "pass": true, "mem_avail_gb": 63.8941},
+    {"method": "QUDA_EO_BiCGstab", "L": 64, "kappa": 0.1602, "iters": 738, "setup_s": 0, "solve_s": 73.5496, "wall_1rhs_s": 73.5496, "wall_12rhs_s": 882.596, "res": 9.75988e-07, "pass": true, "mem_avail_gb": 63.8925}
+  ]
+}

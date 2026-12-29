@@ -1,0 +1,58 @@
+{
+  "exp_id": "EXP20_MEM_DIET_AND_L64_HMC",
+  "date": "2026-12-21",
+  "hardware": "NVIDIA GB10 (DGX Spark, sm_121a, 119 GiB unified LPDDR5X)",
+  "model": "EXP19B_CONTENDER16_ROPE_1500 (19.55M params, Physical-Scale Non-Aliasing 4D Axial RoPE, rope_mode=3)",
+  "memory_diet_changes": [
+    "FP16 M_r/M_i feature tensors (zs_extract_features_v3_f16 + uformer_m_inv_bf16_f16 + uformer_combine_V_W_f16): cuts 16.9 GiB -> 8.45 GiB on 64^4 AND speeds up neural setup by 10.9-18.7%",
+    "setup_and_consume(): frees 4.5 GiB d_U_lex_f32 immediately after APE tree packing before feature/UFormer peak",
+    "Transient v3 buffers + release_solve_scratch(): releases ~23.3 GiB of idle Krylov solve pools + bridge spinors before QUDA fermion-force and gauge-drift stages (zero kernel penalty, ~1 ms cudaMalloc/Free per solve)",
+    "Disk-backed gauge_bkup (V >= 8M) with POSIX_FADV_DONTNEED + shared external_host_eo + 1-mu-chunked host pack: saves 9.0 GiB + prevents dirty page cache buildup",
+    "Scoped QUDA u_tmp (9.0 GiB) inside inner_gauge_omelyan + scoped x2_0/eta1/eta2 + fixed 0.88 GiB d_x_h/d_r_h double-alloc leak + C_pool 3 slots for PBiCGstab (-1.61 GiB)"
+  ],
+  "throughput_verification": {
+    "L32_16cfg_fp8": {
+      "pre_diet_setup_ms": 284.9,
+      "post_diet_setup_ms": 232.5,
+      "setup_speedup_pct": -18.4,
+      "k01595_iters": [25.69, 25.56],
+      "k01601_iters": [48.00, 48.25],
+      "k01602_iters": [57.62, 57.56],
+      "pass_rate": "16/16",
+      "max_res": 9.83e-7,
+      "eps_equiv_bf16": 0.003607
+    },
+    "L64_standalone_fp8": {
+      "k01595": {"pre_setup_s": 7.06, "post_setup_s": 6.19, "pre_wall_1rhs_s": 28.37, "post_wall_1rhs_s": 27.35, "iters_pre": 25, "iters_post": 25},
+      "k01601": {"pre_setup_s": 6.88, "post_setup_s": 6.13, "pre_wall_1rhs_s": 48.50, "post_wall_1rhs_s": 48.39, "iters_pre": 49, "iters_post": 50},
+      "k01602": {"pre_setup_s": 6.89, "post_setup_s": 6.14, "pre_wall_1rhs_s": 58.65, "post_wall_1rhs_s": 57.46, "pre_wall_12rhs_s": 627.95, "post_wall_12rhs_s": 621.93, "iters_pre": 61, "iters_post": 61, "mem_avail_pre_gb": 79.60, "mem_avail_post_gb": 83.70}
+    }
+  },
+  "live_64x4_hasenbusch_hmc": {
+    "chain_id": "exp20_64x4_phys_hb_k1602",
+    "dims": [64, 64, 64, 64],
+    "V": 16777216,
+    "vol_ratio_vs_32x4": 16.0,
+    "beta": 5.60,
+    "kappa": 0.1602,
+    "hb_kappa": 0.1580,
+    "integrator": "hasenbusch (tau=0.25, 4x2x4, 43 solves/traj)",
+    "tol_metropolis": 1e-10,
+    "tol_force": 1e-8,
+    "trajectories_completed": 3,
+    "trajectories_accepted": 3,
+    "total_exact_solves": 129,
+    "solver_breakdowns": 0,
+    "min_mem_avail_gb_traj1_nvfp4": 25.26,
+    "min_mem_avail_gb_traj23_fp8": 23.70,
+    "steady_traj_sec_traj2": 1872.10,
+    "steady_traj_sec_traj3": 1896.56,
+    "hb_timing_traj2_s": {"light_9": 333.02, "heavy_34": 970.23, "gauge": 434.58, "force": 43.60},
+    "max_true_res": 2.32e-9,
+    "max_su3_u_err": 9.33e-15,
+    "max_su3_det_err": 8.00e-15,
+    "plaquette_evolution": [0.541059, 0.544876, 0.547485, 0.549500],
+    "qcharge_evolution": [3.95, 8.60, 21.46, 47.59],
+    "physics_note": "Confirmed 64^4 live Hasenbusch HMC fits safely on 1 DGX Spark (23.7-25.3 GiB free peak, 31.2 min/traj steady state vs ~150 min unpreconditioned QUDA EO-CG and ~195 GiB OOM for QUDA-MG). Also identified dynamical Wilson critical point shift at beta=5.60 (kappa_c^dyn ~ 0.15851 in SESAM/TchiL vs valence kappa_c^val ~ 0.16035 on kappa_sea=0.1560 configs), motivating EXP21: 2-chain 48^4 dynamical thermalization + meson spectroscopy at published TchiL benchmark kappa=0.1580."
+  }
+}

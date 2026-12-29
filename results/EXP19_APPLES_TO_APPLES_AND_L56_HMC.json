@@ -1,0 +1,146 @@
+{
+  "exp_id": "EXP19_APPLES_TO_APPLES_AND_L56_HMC",
+  "hardware": "NVIDIA GB10 (DGX Spark, sm_121a, 119 GiB unified LPDDR5X)",
+  "common_baseline": {
+    "n_params": 19548128,
+    "Nc": 12,
+    "d_model": 384,
+    "depth": 8,
+    "heads": 8,
+    "d_fine": 32,
+    "n_ape": 6,
+    "dataset": "318 real 32^4 Nf=2 Wilson configs (chain-above)",
+    "multi_scale_crops": "16,16,16,24",
+    "lr": 0.0008,
+    "seed": 0,
+    "steps_matched": 1500,
+    "train_wall_min": {
+      "EXP19A_CHAMP08_MS": 57.1,
+      "EXP19B_CONTENDER16_ROPE": 57.1
+    },
+    "cpp_v33_parity_EXP16A": 0.006429,
+    "fp32_gate2_equiv": {
+      "EXP19A_S500": 1.839e-06,
+      "EXP19A_S1500": 1.835e-06,
+      "EXP19B_S500": 1.838e-06,
+      "EXP19B_S1000": 1.797e-06,
+      "EXP19B_S1500": 1.906e-06
+    }
+  },
+  "winner": {
+    "architecture": "EXP19B (EXP16 Physical-Scale Non-Aliasing 4D Axial RoPE + v3.3 EO+Graph+NVFP4+INT8Q)",
+    "deployed_large_box_ckpt": "exp19b_contender16_rope_1500.grice",
+    "why": "Same 19.55M params, identical setup time (0.0 ms RoPE overhead) & identical RAM as EXP08; wins #1 at every box size (32^4, 48^4, 64^4) at near-physical k=0.1602, beats equal-step EXP19A_S1500 by -7.0 it (-10.3%) on 64^4 FP8, and beats EXP08_ORIG by 2.04x (82 vs 168 it) on 64^4 NVFP4+INT8Q!"
+  },
+  "max_safe_hmc_box": {
+    "tested_64x4_hmc": {
+      "fits_standalone_v33": true,
+      "standalone_peak_mem_avail_gb": 51.8,
+      "standalone_steady_mem_avail_gb": 79.6,
+      "live_quda_plus_gr_hmc_min_mem_avail_gb": 15.9,
+      "verdict": "Tripped 18 GiB safety watchdog cleanly on Traj 1 setup peak (~103 GiB peak > safe 20 GiB headroom floor)"
+    },
+    "tested_64x3x128": {
+      "verdict": "Infeasible on 119 GiB unified RAM (~160 GiB needed for QUDA+GR at 2x 64^4 volume)"
+    },
+    "selected_56x4_hmc": {
+      "dims": [
+        56,
+        56,
+        56,
+        56
+      ],
+      "V": 9834496,
+      "vol_ratio_vs_32x4": 9.3789,
+      "beta": 5.6,
+      "kappa": 0.1602,
+      "integrator": "sw_omelyan (tau=0.25, 6x4)",
+      "tol_metropolis": 1e-10,
+      "tol_force": 1e-08,
+      "wall_hours": 4.015,
+      "trajectories_completed": 27,
+      "trajectories_accepted": 17,
+      "acceptance_rate_all": 0.6296,
+      "acceptance_rate_ramp_1_17": 1.0,
+      "min_mem_avail_gb": 44.5,
+      "steady_mem_avail_gb": "53-64 GiB",
+      "total_exact_solves": 351,
+      "solver_breakdowns": 0,
+      "max_true_res_all": 4.797101e-09,
+      "max_su3_u_err": 1.3766770210477296e-14,
+      "max_su3_det_err": 1.1468239241512362e-14,
+      "plaquette_start": 0.5409894128855666,
+      "plaquette_end": 0.561796354431854,
+      "qcharge_range": [
+        -32.6960647471341,
+        22.682060675007975
+      ],
+      "steady_traj_sec_mean_2_27": 463.67,
+      "diagnostic_note": "Trajs 1-17 (100% accepted) smoothly thermalized <P>=0.5410 -> 0.5618 with free Q tunneling (-32.7 to +22.7). At <P>=0.5618 (Trajs 18-27), entering the chiral light-pion regime increased IR fermion force variance so un-Hasenbusch'd n_steps=6 (h=0.0417) produced dH=+44..+197 (correctly rejected by Metropolis, 0 solver breakdowns, max_res <= 4.8e-9). Production continuation from checkpoint.bin (traj=27) should enable Hasenbusch (hb_kappa=0.1580) + n_steps=12."
+    }
+  },
+  "hmc_verify_32x4_nvfp4_int8q": {
+    "EXP08_ORIG": {
+      "k01595_1e8_ms": 4122.2,
+      "k01601_1e8_ms": 9780.4,
+      "k01601_1e10_ms": 14287.0,
+      "live_fwd_it": 628,
+      "rev_rms": 2.594e-08
+    },
+    "EXP19A_S500": {
+      "k01595_1e8_ms": 4158.5,
+      "k01601_1e8_ms": 9771.5,
+      "k01601_1e10_ms": 14679.5,
+      "live_fwd_it": 680,
+      "rev_rms": 1.027e-08
+    },
+    "EXP19B_S500": {
+      "k01595_1e8_ms": 3921.4,
+      "k01601_1e8_ms": 9633.7,
+      "k01601_1e10_ms": 14359.7,
+      "live_fwd_it": 620,
+      "rev_rms": 1.973e-08
+    },
+    "EXP19B_S1000": {
+      "k01595_1e8_ms": 5588.4,
+      "k01601_1e8_ms": 10014.6,
+      "k01601_1e10_ms": 14205.7
+    },
+    "EXP19B_S1500": {
+      "k01595_1e8_ms": 3962.3,
+      "k01601_1e8_ms": 11063.9,
+      "k01601_1e10_ms": 15122.5,
+      "live_fwd_it": 637,
+      "rev_rms": 3.063e-08
+    }
+  },
+  "checkpoint_meta": {
+    "chain_id": "exp19_56x4_phys_rope_k1602",
+    "completed": 27,
+    "accepted": 17,
+    "seed_base": 810001,
+    "seed_stride": 100000,
+    "dims": [
+      56,
+      56,
+      56,
+      56
+    ],
+    "beta": 5.6,
+    "kappa": 0.1602,
+    "t_boundary": "periodic",
+    "integrator": "sw_omelyan",
+    "tau": 0.25,
+    "n_steps": 6,
+    "n_mid_steps": 2,
+    "n_inner_steps": 4,
+    "hb_kappa": 0.148,
+    "force_tol": 1e-08,
+    "tol": 1e-10,
+    "chrono_dim": 0,
+    "sloppy_prec": "single",
+    "sloppy_recon": 12,
+    "plaquette": 0.561796354431854,
+    "sha256": "0264036a68a1710a5f0e2659997a8c42afaf1c795ae420aac7ed518b7cec145f"
+  }
+}

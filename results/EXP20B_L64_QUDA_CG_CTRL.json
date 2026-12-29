@@ -1,0 +1,47 @@
+{
+  "exp_id": "EXP20B_L64_QUDA_CG_CTRL",
+  "description": "Direct apples-to-apples 1-trajectory 64^4 Hasenbusch HMC control run with unmodified QUDA 1.1.0 EO-CG (FP32 sloppy, reliable_delta=0.1, exact FP64 outer) resumed from exact EXP20 T=3 checkpoint (P=0.549500)",
+  "dims": [
+    64,
+    64,
+    64,
+    64
+  ],
+  "beta": 5.6,
+  "kappa": 0.1602,
+  "hb_kappa": 0.158,
+  "integrator": "hasenbusch (tau=0.25, 4x2x4, 43 solves/traj)",
+  "tol_metropolis": 1e-10,
+  "tol_force": 1e-08,
+  "trajectory": 4,
+  "accepted": true,
+  "delta_h": -5.91639256477356,
+  "plaquette_before": 0.5494996086953873,
+  "plaquette_after": 0.5511375379147498,
+  "qcharge": 51.5290730806091,
+  "wall_sec": 2334.084698865,
+  "wall_min": 38.90141164775,
+  "hb_timing_s": {
+    "light_9": 431.72,
+    "heavy_34": 1065.78,
+    "gauge": 435.5,
+    "force": 51.0
+  },
+  "solves_count": 43,
+  "cg_iters_total": 9348,
+  "cg_iter_max": 375,
+  "max_true_res": 9.995218e-09,
+  "su3_u_err": 1.1102230312596588e-14,
+  "su3_det_err": 9.550449459920234e-15,
+  "min_mem_avail_gib": 36.29,
+  "approx_peak_ram_gib": 83.4,
+  "comparison_vs_gauge_rice_traj2": {
+    "gauge_rice_sec": 1872.1,
+    "gauge_rice_min": 31.2,
+    "quda_eocg_fp32_sec": 2334.08,
+    "quda_eocg_fp32_min": 38.9,
+    "speedup_live_early_therm": 1.2468,
+    "iter_reduction_factor": 8.997,
+    "note": "Early-thermalization P=0.545-0.551 background is ~6.8x better conditioned (max CG iters 375) than equilibrated P=0.570 (2,552 CG iters in EXP15_L64_KRYLOV, where Gauge-RICE achieves 3.61x 1-RHS speedup)."
+  }
+}

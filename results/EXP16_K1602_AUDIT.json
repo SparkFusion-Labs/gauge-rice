@@ -1,0 +1,35 @@
+{
+  "EXP08_BASELINE_19.5M": {
+    "iters_mean": 64.375,
+    "iters_std": 18.890721929031724,
+    "setup_ms": 350.13152630926925,
+    "solve_ms": 4249.980436557962,
+    "total_1rhs_ms": 4600.111962867231,
+    "total_12rhs_ms": 51349.896765004814,
+    "max_res": 9.891439276543679e-07,
+    "n_pass": 16,
+    "n_total": 16
+  },
+  "EXP16A_PHYS_ROPE_AXIAL": {
+    "iters_mean": 69.625,
+    "iters_std": 25.96602347299255,
+    "setup_ms": 364.6983816906868,
+    "solve_ms": 4605.7703513906745,
+    "total_1rhs_ms": 4970.468733081361,
+    "total_12rhs_ms": 55633.94259837878,
+    "max_res": 9.833629519562237e-07,
+    "n_pass": 16,
+    "n_total": 16
+  },
+  "EXP16B_PHYS_ROPE_PLANE2D": {
+    "iters_mean": 71.4375,
+    "iters_std": 30.969680233253943,
+    "setup_ms": 341.98567037674366,
+    "solve_ms": 4734.751455122023,
+    "total_1rhs_ms": 5076.7371254987665,
+    "total_12rhs_ms": 57159.00313184102,
+    "max_res": 9.818299986363854e-07,
+    "n_pass": 16,
+    "n_total": 16
+  }
+}

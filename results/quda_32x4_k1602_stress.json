@@ -1,0 +1,5 @@
+{
+  "lattice": "32^4", "n_configs": 16, "tol": 1e-06, "results": [
+    {"kappa": 0.1602, "n_configs": 16, "quda_cg_eo_iters": 3083.19, "quda_cg_eo_iters_std": 1044.95, "quda_cg_eo_gpu_ms": 13134, "quda_cg_eo_gpu_ms_std": 4433.3, "quda_cg_eo_res": 4.51572e-05, "quda_bicg_eo_iters": 1461.19, "quda_bicg_eo_iters_std": 1720.13, "quda_bicg_eo_gpu_ms": 8966.53, "quda_bicg_eo_gpu_ms_std": 12485.1, "quda_bicg_eo_res": 0.00043161, "quda_gcr_eo_iters": 0, "quda_gcr_eo_gpu_ms": 0, "quda_gcr_eo_res": 0}
+  ]
+}

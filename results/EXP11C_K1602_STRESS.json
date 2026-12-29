@@ -1,0 +1,26 @@
+{
+  "kappa": 0.1602,
+  "n_configs": 16,
+  "gauge_rice_19.5M": {
+    "iters_mean": 64.19,
+    "iters_std": 21.39,
+    "setup_ms": 356.77,
+    "solve_ms_mean": 4072.71,
+    "solve_ms_std": 1352.24,
+    "total_1rhs_ms": 4429.47,
+    "total_12rhs_ms": 49229.27,
+    "max_true_res": 9.896666597342119e-07,
+    "converged_frac": 1.0
+  },
+  "classical_ape6": {
+    "iters_mean": 97.56,
+    "iters_std": 53.57,
+    "setup_ms": 103.29,
+    "solve_ms_mean": 6210.64,
+    "solve_ms_std": 3462.01,
+    "total_1rhs_ms": 6313.93,
+    "total_12rhs_ms": 74630.96,
+    "max_true_res": 4.640844963432755e-06,
+    "converged_frac": 0.9375
+  }
+}

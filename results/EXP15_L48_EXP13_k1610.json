@@ -1,0 +1,11 @@
+{
+  "exp_id": "EXP15_LARGE_LATTICE",
+  "L": 48,
+  "mode": "exp13_only",
+  "V": 5308416,
+  "vol_ratio_vs_32": 5.0625,
+  "plaq": 0,
+  "rows": [
+    {"method": "EXP13_GR_Null4_24v", "L": 48, "kappa": 0.161, "iters": 500, "setup_s": 47.0689, "solve_s": 240.396, "wall_1rhs_s": 287.465, "wall_12rhs_s": 2931.82, "res": 0.000349798, "pass": false, "mem_avail_gb": 40.3654}
+  ]
+}

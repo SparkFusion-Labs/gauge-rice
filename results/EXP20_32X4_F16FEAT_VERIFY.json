@@ -1,0 +1,17 @@
+{
+  "tag": "EXP19B_S1500_F16FEAT",
+  "weights": "weights/exp19b_contender16_rope_1500.grice",
+  "rope_mode": 3,
+  "n_params": 19548128,
+  "n_cfgs": 16,
+  "link_prec": 1,
+  "spinor_prec": 0,
+  "P_prec": 2,
+  "eps_equiv_bf16": 0.003607,
+  "mem_avail_gb": 108.904,
+  "kappas": {
+    "0.1595": {"iters_mean": 25.5625, "iters_std": 1.69443, "setup_ms": 231.652, "solve_ms": 1047.32, "wall_1rhs_s": 1.27897, "wall_12rhs_s": 12.7995, "max_res": 9.67306e-07, "n_pass": 16, "n_total": 16},
+    "0.1601": {"iters_mean": 48.25, "iters_std": 6.15934, "setup_ms": 231.807, "solve_ms": 1965.14, "wall_1rhs_s": 2.19694, "wall_12rhs_s": 23.8134, "max_res": 9.40591e-07, "n_pass": 16, "n_total": 16},
+    "0.1602": {"iters_mean": 57.5625, "iters_std": 10.1179, "setup_ms": 232.463, "solve_ms": 2341.9, "wall_1rhs_s": 2.57436, "wall_12rhs_s": 28.3352, "max_res": 9.83134e-07, "n_pass": 16, "n_total": 16}
+  }
+}

@@ -1,0 +1,169 @@
+{
+  "quda_pin": {
+    "QUDA_REPO": "https://github.com/lattice/quda.git",
+    "QUDA_RELEASE_TAG": "v1.1.0",
+    "QUDA_COMMIT": "c8e10c3cba5c1313d98d0f43f74f272d3d2ad412",
+    "QUDA_COMMIT_SHORT": "c8e10c3cb",
+    "QUDA_COMMIT_DESC": "Merge pull request #1639 from lattice/hotfix/host-ghost-buffer-pinning",
+    "QUDA_GPU_ARCH": "sm_121",
+    "QUDA_PRECISION": "14",
+    "QUDA_RECONSTRUCT": "7",
+    "QUDA_MULTIGRID": "ON",
+    "QUDA_MULTIGRID_NVEC_LIST": "6,24,32",
+    "QUDA_DIRAC_WILSON": "ON",
+    "QUDA_DIRAC_CLOVER": "ON",
+    "QUDA_FORCE_GAUGE": "ON",
+    "QUDA_GAUGE_ALG": "ON",
+    "QUDA_GAUGE_TOOLS": "ON",
+    "QUDA_INTERFACE_QDP": "ON",
+    "QUDA_INTERFACE_MILC": "ON"
+  },
+  "code_inspections": {
+    "fp4_kernel": {
+      "file": "cpp/src/mg_v3_quda_opt_sm121.cu",
+      "uses_hw_e2m1_intrinsics": true,
+      "uses_global_scale_for_U": true,
+      "uses_per_4x4_block_col_fp32_scale_for_P": true,
+      "implements_16elem_fp8_microblock_nvfp4": false,
+      "accurate_description": "Blackwell hardware 4-bit FP4 (E2M1) intrinsics with fixed global scale (6.0) for unitary links U (4.0 bits/val) and per-4^4-block-column FP32 scaling (1 scale per 3,072 floats) for prolongator P"
+    },
+    "ablation_uformer": {
+      "file": "python/src/gauge_rice_uformer.py",
+      "supports_GAUGE_RICE_DISABLE_FAST_CUDA": true
+    }
+  },
+  "summary": {
+    "total_claims": 14,
+    "verified": 13,
+    "caveat": 1,
+    "blocked": 0
+  },
+  "claims": [
+    {
+      "id": "quda_pin",
+      "category": "Provenance",
+      "status": "VERIFIED",
+      "value": "clean unmodified upstream lattice/quda v1.1.0 @ c8e10c3cb (c8e10c3cba5c1313d98d0f43f74f272d3d2ad412)",
+      "source": "quda_pin.env",
+      "caveat": "All pinned-suite QUDA baselines and exact FP64 MatDagMatQuda/MatQuda checks link exclusively against third_party/quda/build/lib/libquda.so.",
+      "repro_test": "[T0] ./scripts/build_quda.sh"
+    },
+    {
+      "id": "equiv_fp64_fp32_bf16",
+      "category": "Exact Physics Gate",
+      "status": "VERIFIED",
+      "value": "FP64 (8^4): 2.22e-15 (Axial) / 2.07e-15 (Stock ViT) vs 1.45 (Vanilla ViT); FP32 (32^4): 1.91e-06 (Axial) / 1.65e-06 (Stock ViT); deployed C++/cuBLAS BF16 (32^4): 3.56e-03 (exact FP64 outer defect correction removes bias)",
+      "source": "results/EXP22B_FP64_EQUIVARIANCE_VERIFY.json, results/EXP22_STOCK_VIT_ABLATION.json, results/T1_CPP_BF16_EQUIV.json",
+      "caveat": "Always report FP64, FP32, and deployed C++/cuBLAS BF16 equivariance residuals together.",
+      "repro_test": "[T1]"
+    },
+    {
+      "id": "holonomy_overlap",
+      "category": "Boundary Analysis",
+      "status": "VERIFIED",
+      "value": "Raw (<P>=0.570): mean=0.141, L1<=4=0.428, (3,3,3,3)=-0.001; Polar-APE6 (<P>=0.988): mean=0.719, L1<=4=0.951, (3,3,3,3)=0.227",
+      "source": "results/EXP22D_HOLONOMY_OVERLAP.json",
+      "caveat": "Shows Polar-APE6 damps short-distance UV path noise while leaving non-trivial IR curvature across the block diagonal.",
+      "repro_test": "[T2]"
+    },
+    {
+      "id": "ablation_fair_pure_pytorch",
+      "category": "Architecture Ablation",
+      "status": "VERIFIED",
+      "value": "Pure PyTorch (GAUGE_RICE_DISABLE_FAST_CUDA=1, 16 held-out 32^4 cfgs): EXP19B (19,548,128 params) nn=266.5ms (48^4: 1.30s), iters=25.62/53.56/75.06, pass@0.1602=15/16 (max_r=1.27e-06); EXP22 Stock ViT (19,455,072 params) nn=485.1ms (48^4: 2.40s), iters=26.81/55.12/80.38, pass@0.1602=14/16 (max_r=1.94e-03); unconfounded speedup=1.82x (32^4) / 1.84x (48^4)",
+      "source": "results/EXP22_FAIR_PYTORCH_ABLATION.json",
+      "caveat": "Do not mix C++ setup timings alongside PyTorch EXP22 timings in the same chart bar group.",
+      "repro_test": "[T3]"
+    },
+    {
+      "id": "tensor_core_bf16_gemm",
+      "category": "Hardware Profiling",
+      "status": "VERIFIED",
+      "value": "32^4: 0.182 TFLOP in 6.70 ms (27.14 TFLOP/s, 6.0% of 111.9 ms fwd); 48^4: 0.920 TFLOP in 40.27 ms (22.86 TFLOP/s, 7.0% of 574.2 ms fwd); 64^4: 2.909 TFLOP in 129.15 ms (22.52 TFLOP/s, 7.2% of 1786.4 ms fwd)",
+      "source": "results/EXP23_TENSOR_CORE_TFLOPS.json",
+      "caveat": "Roofline x-coordinates (arithmetic intensity) are labeled as estimated/theoretical.",
+      "repro_test": "[T5]"
+    },
+    {
+      "id": "fp4_kernel_scaling_mode",
+      "category": "Quantization Spec",
+      "status": "VERIFIED",
+      "value": "Blackwell hardware 4-bit FP4 (E2M1) intrinsics with fixed global scale (6.0) for unitary links U (4.0 bits/val) and per-4^4-block-column FP32 scaling (1 scale per 3,072 floats) for prolongator P",
+      "source": "cpp/src/mg_v3_quda_opt_sm121.cu",
+      "caveat": "Paper must describe V-cycle 4-bit storage as hardware FP4 (E2M1) with global U scale (6.0) + per-4^4-block-column FP32 P scale, contrasting with Blackwell 16-element micro-block NVFP4 (arXiv:2509.25149).",
+      "repro_test": "Static inspection of cpp/src/mg_v3_quda_opt_sm121.cu"
+    },
+    {
+      "id": "pinned_quda_32x4_untiled",
+      "category": "Pinned QUDA 32^4 (Untiled)",
+      "status": "VERIFIED",
+      "value": "Suite A (FP64 M^dag M, 1e-8): k=0.1560 GR_FP4 1.67s vs QUDA_FP16 1.88s (1.13x); k=0.1595 GR_FP4 4.31s vs QUDA_FP16 9.01s (2.09x) / FP32 15.10s (3.51x) / FP64 37.10s (8.62x); k=0.1601 GR_FP4 15.00s vs QUDA_FP16 27.05s (1.80x, FP16 iters +43% to 5675) / FP32 33.02s (2.20x); Suite B (FP32 Direct D, 1e-6): k=0.1595 GR_FP4 1.24s vs BiCGStab 2.93s (2.37x) & QUDA-MG 36.29s (29.4x); k=0.1601 GR_FP8 2.14s vs BiCGStab 5.63s (2.64x) & QUDA-MG 56.87s (26.6x); Suite C (FP64 parity): rel_diff=6.29e-10",
+      "source": "results/PINNED_L32_BENCH.json",
+      "caveat": "Gaussian RHS on untiled cfg_004450.bin (<P>=0.5698); QUDA FP16 uses QUDA_RECONSTRUCT_12 + reliable_delta=0.1.",
+      "repro_test": "[T4a]"
+    },
+    {
+      "id": "pinned_quda_48x4_untiled",
+      "category": "Pinned QUDA 48^4 (Genuine Untiled)",
+      "status": "VERIFIED",
+      "value": "Untiled thermalized 48^4 (<P>=0.572896): Suite A (FP64 M^dag M, 1e-8) k=0.1580: GR_FP4 19.27s (GR_FP8 20.59s) vs QUDA_FP16 35.88s (1.86x) & QUDA_FP32 64.19s (3.33x); k=0.1583: GR_FP4 23.85s vs QUDA_FP16 48.38s (2.03x) & QUDA_FP32 85.54s (3.59x); Suite B (FP32 Direct D, 1e-6) k=0.1580: GR_FP4 6.81s (setup 1.99s) vs BiCGStab 11.80s (1.73x) & QUDA-MG 156.61s (setup 149.8s, 75.3x setup, 23.0x 1-RHS); k=0.1583: GR_FP4 7.45s vs BiCGStab 15.18s (2.04x) & QUDA-MG 187.79s (90.7x setup, 25.2x 1-RHS); Suite C (FP64 parity k=0.1580): rel_diff=2.39e-09 (50 vs 381 iters)",
+      "source": "results/PINNED_L48_UNTILED_BENCH.json",
+      "caveat": "Genuine untiled dynamical 48^4 checkpoint from chain-below-1 (replaces seam-damaged tiled EXP15 48^4 benchmark).",
+      "repro_test": "[T4b]"
+    },
+    {
+      "id": "pinned_quda_64x4_untiled_and_tiled",
+      "category": "Pinned QUDA 64^4 (Untiled & Tagged Tiled)",
+      "status": "VERIFIED",
+      "value": "Untiled early-therm 64^4 (<P>=0.5495, k=0.1602): Suite A GR_FP4 32.90s vs QUDA_FP16 31.96s (0.97x) & FP32 52.22s (1.59x); Suite B GR_FP4 13.49s vs BiCGStab 12.50s (0.93x, crossover regime). Explicitly tagged tiled_32 64^4 (<P>=0.5698, period-32 systems scaling): Suite A (FP64 M^dag M, 1e-8) k=0.1601 GR_FP4 312.9s vs QUDA_FP16 570.1s (1.82x) & FP32 826.7s (2.64x); k=0.1602 QUDA_FP16 STALLS (res=6.22e-08 @ 8000 it), GR_FP4 368.1s (3.12x vs FP32 1148.7s), GR_FP8 391.0s (2.94x); Suite B (FP32 Direct D, 1e-6) k=0.1601 GR_FP8 49.35s vs BiCGStab 103.95s (2.11x); k=0.1602 GR_FP8 62.13s (2.01x vs BiCGStab 125.07s) beats GR_FP4 67.75s (87 vs 65 it)",
+      "source": "results/PINNED_L64_UNTILED_BENCH.json, results/PINNED_L64_TILED_BENCH.json",
+      "caveat": "Always disclose tiled_32 period-32 systems-scaling provenance vs. untiled early-thermalization <P>=0.5495.",
+      "repro_test": "[T4c],[T4d]"
+    },
+    {
+      "id": "hmc_32x4_reversibility",
+      "category": "Live HMC Reversibility (32^4)",
+      "status": "CAVEAT",
+      "value": "Equilibrium k=0.1560: rev_link_rms=9.04e-11, |dH_rt|=2.37e-05, u_err=2.31e-13 (QUDA_half faster at heavy mass: 18.25s vs 20.61s). Quenched-mismatch k=0.1595 MD trajectory: GR_FP4 32.05s vs QUDA_FP32 58.17s (1.81x; dH_fwd=9.43e+07, rev_link_rms=3.83e-08, |dH_rt|=2.04e-02)",
+      "source": "results/EXP18_REDUCED_PREC_HMC.json",
+      "caveat": "Report equilibrium k=0.1560 reversibility and quenched-mismatch k=0.1595 MD timing separately; never conflate the two.",
+      "repro_test": "[T7]"
+    },
+    {
+      "id": "live_48x4_two_chain_hmc",
+      "category": "Live 48^4 Dynamical HMC",
+      "status": "VERIFIED",
+      "value": "540 trajectories (267 below + 273 hot), 27,504 exact FP64 solves, 0 breakdowns, max_res=1.00e-08, max_u_err=1.06e-13, Hasenbusch-window acc=46/54 (85.2%)",
+      "source": "results/hmc_48x4/chain_below_1.jsonl, results/hmc_48x4/chain_hot_1.jsonl",
+      "caveat": "Chains are still relaxing toward TchiL 24^3x40 equilibrium (<P>=0.573375(16), am_pi=0.1991(33)); report split-Rhat(P) alongside Rhat(Q).",
+      "repro_test": "[T7]"
+    },
+    {
+      "id": "propagator_parity_48x4",
+      "category": "Exact 48^4 Propagator Parity",
+      "status": "VERIFIED",
+      "value": "EXP24 (FP8-U+FP16-S+FP16-P): 29 vs 308 iters (10.62x), rel_diff=1.585e-09; Pinned QUDA Suite C (FP8-U+FP16-S+FP4-P): 50 vs 381 iters (7.62x), rel_diff=2.39e-09",
+      "source": "results/EXP24_48x4_SPECTROSCOPY.json, results/PINNED_L48_UNTILED_BENCH.json",
+      "caveat": "Note EXP24 spectroscopy used FP16-P and lowest measured am_pi=0.2924 occurred at T=220 (T=222 is 0.2940).",
+      "repro_test": "[T6]"
+    },
+    {
+      "id": "quda_32x4_reference_spectroscopy",
+      "category": "Reference 32^4 QUDA Spectroscopy",
+      "status": "VERIFIED",
+      "value": "Pure-QUDA 32^4 (beta=5.60, k=0.1560, N=120 cfgs): am_pi=0.44685(74), am_rho=0.5366(14), sqrt(t0)/a=1.614(3), w0/a=1.656(3)",
+      "source": "results/QUDA_32x4_N120_SPECTROSCOPY.json",
+      "caveat": "Pure classical QUDA training/reference ensemble validating the host spectroscopy driver against SESAM/TchiL (not generated with Gauge-RICE).",
+      "repro_test": "Reference ensemble receipt"
+    },
+    {
+      "id": "live_64x4_hmc_capacity_and_ctrl",
+      "category": "Live 64^4 Single-GPU HMC",
+      "status": "VERIFIED",
+      "value": "3 trajectories (129 exact FP64 solves, 0 breakdowns, ~94-96 GiB peak vs QUDA-MG OOM ~195 GiB scaled), wall=[48.1 min, 31.2 min, 31.6 min] vs directly measured QUDA EO-CG (FP32) control 38.9 min (1.25x walltime, 9,348 vs 1,039 iters = 9.0x iters), plaq=0.54106 -> 0.54950, downhill dH=[-14.00, -9.44, -7.36]",
+      "source": "results/hmc_64x4/results.jsonl, results/EXP20B_L64_QUDA_CG_CTRL.json",
+      "caveat": "Disclose early-thermalization <P>=0.541->0.550 and downhill dH (-14.0, -9.4, -7.4); QUDA EO-CG peak RAM was ~83.4 GiB.",
+      "repro_test": "[T7]"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "exp_id": "EXP15_LARGE_LATTICE",
+  "L": 48,
+  "mode": "krylov_mg_gr",
+  "V": 5308416,
+  "vol_ratio_vs_32": 5.0625,
+  "plaq": 0.546089,
+  "rows": [
+    {"method": "QUDA_EO_CG", "L": 48, "kappa": 0.1601, "iters": 1128, "setup_s": 0, "solve_s": 26.669, "wall_1rhs_s": 26.669, "wall_12rhs_s": 320.028, "res": 9.95121e-07, "pass": true, "mem_avail_gb": 97.7766},
+    {"method": "QUDA_EO_BiCGstab", "L": 48, "kappa": 0.1601, "iters": 341, "setup_s": 0, "solve_s": 10.1408, "wall_1rhs_s": 10.1408, "wall_12rhs_s": 121.689, "res": 9.71898e-07, "pass": true, "mem_avail_gb": 97.7804},
+    {"method": "QUDA_EO_CG", "L": 48, "kappa": 0.1602, "iters": 1299, "setup_s": 0, "solve_s": 30.6387, "wall_1rhs_s": 30.6387, "wall_12rhs_s": 367.664, "res": 9.79512e-07, "pass": true, "mem_avail_gb": 97.7771},
+    {"method": "QUDA_EO_BiCGstab", "L": 48, "kappa": 0.1602, "iters": 437, "setup_s": 0, "solve_s": 12.961, "wall_1rhs_s": 12.961, "wall_12rhs_s": 155.532, "res": 9.87875e-07, "pass": true, "mem_avail_gb": 97.7767},
+    {"method": "QUDA_EO_CG", "L": 48, "kappa": 0.161, "iters": 3348, "setup_s": 0, "solve_s": 78.2776, "wall_1rhs_s": 78.2776, "wall_12rhs_s": 939.332, "res": 9.26615e-07, "pass": true, "mem_avail_gb": 97.7776},
+    {"method": "QUDA_EO_BiCGstab", "L": 48, "kappa": 0.161, "iters": 6000, "setup_s": 0, "solve_s": 173.153, "wall_1rhs_s": 173.153, "wall_12rhs_s": 2077.84, "res": 0.0054488, "pass": false, "mem_avail_gb": 97.7585},
+    {"method": "QUDA_MG_Rand_64it", "L": 48, "kappa": 0.1601, "iters": 21, "setup_s": 94.2265, "solve_s": 8.16413, "wall_1rhs_s": 102.391, "wall_12rhs_s": 192.196, "res": 9.02822e-07, "pass": true, "mem_avail_gb": 37.0514},
+    {"method": "QUDA_MG_Rand_64it", "L": 48, "kappa": 0.1602, "iters": 23, "setup_s": 92.3096, "solve_s": 8.94312, "wall_1rhs_s": 101.253, "wall_12rhs_s": 199.627, "res": 7.02272e-07, "pass": true, "mem_avail_gb": 36.8356},
+    {"method": "QUDA_MG_Rand_64it", "L": 48, "kappa": 0.161, "iters": 71, "setup_s": 91.905, "solve_s": 33.0241, "wall_1rhs_s": 124.929, "wall_12rhs_s": 488.194, "res": 9.35077e-07, "pass": true, "mem_avail_gb": 35.8692},
+    {"method": "GR_Standalone_Direct", "L": 48, "kappa": 0.1601, "iters": 30, "setup_s": 1.4705, "solve_s": 12.8484, "wall_1rhs_s": 14.3189, "wall_12rhs_s": 155.651, "res": 6.29038e-07, "pass": true, "mem_avail_gb": 83.6597},
+    {"method": "GR_HMC_Force_Pass1", "L": 48, "kappa": 0.1601, "iters": 27, "setup_s": 0.37088, "solve_s": 11.6268, "wall_1rhs_s": 11.9976, "wall_12rhs_s": 140.992, "res": 9.67226e-05, "pass": true, "mem_avail_gb": 83.7279},
+    {"method": "GR_Standalone_Direct", "L": 48, "kappa": 0.1602, "iters": 31, "setup_s": 1.47567, "solve_s": 13.2744, "wall_1rhs_s": 14.7501, "wall_12rhs_s": 160.768, "res": 6.11248e-07, "pass": true, "mem_avail_gb": 83.7966},
+    {"method": "GR_HMC_Force_Pass1", "L": 48, "kappa": 0.1602, "iters": 31, "setup_s": 0.371271, "solve_s": 13.3338, "wall_1rhs_s": 13.7051, "wall_12rhs_s": 161.481, "res": 8.85835e-05, "pass": true, "mem_avail_gb": 83.8089},
+    {"method": "GR_Standalone_Direct", "L": 48, "kappa": 0.161, "iters": 250, "setup_s": 1.47487, "solve_s": 106.521, "wall_1rhs_s": 107.996, "wall_12rhs_s": 1279.73, "res": 0.000382199, "pass": false, "mem_avail_gb": 83.8044},
+    {"method": "GR_HMC_Force_Pass1", "L": 48, "kappa": 0.161, "iters": 500, "setup_s": 0.371201, "solve_s": 213.076, "wall_1rhs_s": 213.448, "wall_12rhs_s": 2558.39, "res": 0.00680261, "pass": false, "mem_avail_gb": 83.7984}
+  ]
+}

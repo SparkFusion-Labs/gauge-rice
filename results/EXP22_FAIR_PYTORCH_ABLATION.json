@@ -1,0 +1,83 @@
+{
+  "exp_id": "EXP22_FAIR_PYTORCH_ABLATION",
+  "fast_cuda_disabled": true,
+  "env_GAUGE_RICE_DISABLE_FAST_CUDA": "1",
+  "n_configs": 16,
+  "params": {
+    "EXP19B_UFORMER": 19548128,
+    "EXP22_STOCK_VIT": 19455072
+  },
+  "L32_pure_pytorch": {
+    "EXP19B_UFORMER": {
+      "0.1595": {
+        "iters_mean": 25.625,
+        "iters_std": 1.1110243021644486,
+        "nn_ms_mean": 266.0562245625897,
+        "setup_ms_mean": 362.38701356251113,
+        "solve_ms_mean": 1754.7463404382597,
+        "max_res": 9.939659548763302e-07,
+        "n_pass": 16,
+        "n_total": 16
+      },
+      "0.1601": {
+        "iters_mean": 53.5625,
+        "iters_std": 8.67445063101981,
+        "nn_ms_mean": 266.185933062161,
+        "setup_ms_mean": 362.96647899985146,
+        "solve_ms_mean": 3660.56686118759,
+        "max_res": 9.776662182048312e-07,
+        "n_pass": 16,
+        "n_total": 16
+      },
+      "0.1602": {
+        "iters_mean": 75.0625,
+        "iters_std": 38.66598755689553,
+        "nn_ms_mean": 267.1334901251612,
+        "setup_ms_mean": 363.85191650037996,
+        "solve_ms_mean": 5172.313871874849,
+        "max_res": 1.2663379038713174e-06,
+        "n_pass": 15,
+        "n_total": 16
+      }
+    },
+    "EXP22_STOCK_VIT": {
+      "0.1595": {
+        "iters_mean": 26.8125,
+        "iters_std": 1.5090870584562046,
+        "nn_ms_mean": 485.12961900041773,
+        "setup_ms_mean": 581.7489064377241,
+        "solve_ms_mean": 1846.445801375694,
+        "max_res": 9.836464869295014e-07,
+        "n_pass": 16,
+        "n_total": 16
+      },
+      "0.1601": {
+        "iters_mean": 55.125,
+        "iters_std": 9.123287510541362,
+        "nn_ms_mean": 485.2202351244159,
+        "setup_ms_mean": 582.0151621871901,
+        "solve_ms_mean": 3782.7385157504523,
+        "max_res": 9.820901141210925e-07,
+        "n_pass": 16,
+        "n_total": 16
+      },
+      "0.1602": {
+        "iters_mean": 80.375,
+        "iters_std": 46.10568701364291,
+        "nn_ms_mean": 484.95533374989463,
+        "setup_ms_mean": 582.097764312266,
+        "solve_ms_mean": 5518.350363875243,
+        "max_res": 0.0019368409411981702,
+        "n_pass": 14,
+        "n_total": 16
+      }
+    }
+  },
+  "L32_uformer_fast_cuda_ref": {
+    "nn_ms_median": 242.58881700006896
+  },
+  "L48_pure_pytorch_fwd_ms": {
+    "EXP19B_UFORMER": 1302.6930070009257,
+    "EXP22_STOCK_VIT": 2397.497851998196
+  }
+}

@@ -1,0 +1,34 @@
+# Binaries, build artifacts, and caches
+build/
+cpp/build/
+third_party/
+tunecache/
+.quda_tunecache/
+__pycache__/
+*.pyc
+*.pyo
+*.o
+*.so
+*.a
+
+# Large gauge configurations & model weights (distribute weights via GitHub Releases + weights/SHA256SUMS)
+*.bin
+*.lime
+*.grice
+*.pt
+*.pth
+*.ckpt
+
+# Python virtual environments
+.venv/
+venv/
+
+# LaTeX build intermediates
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.synctex.gz
+paper/*Notes.bib
+paper/gauge_rice_prd2026.pdf

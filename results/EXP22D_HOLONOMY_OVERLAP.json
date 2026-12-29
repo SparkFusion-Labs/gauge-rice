@@ -1,0 +1,16 @@
+{
+  "exp_id": "EXP22D_HOLONOMY_OVERLAP",
+  "config": "<local_data>/campaign-32x4/chain-below-1/configs/cfg_004450.bin",
+  "raw_links": {
+    "avg_plaq": 0.5697549722033908,
+    "mean_block_ov": 0.14051003516251026,
+    "near_l1_le_4_ov": 0.4278149360628267,
+    "far_corner_3333_ov": -0.0010716662357246425
+  },
+  "polar_ape6": {
+    "avg_plaq": 0.988401513836934,
+    "mean_block_ov": 0.7192285594177884,
+    "near_l1_le_4_ov": 0.9506448884147787,
+    "far_corner_3333_ov": 0.22698928031184612
+  }
+}

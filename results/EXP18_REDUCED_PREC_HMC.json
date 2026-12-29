@@ -1,0 +1,84 @@
+{
+  "exp_id": "EXP18_REDUCED_PREC_HMC",
+  "hardware": "NVIDIA GB10 (DGX Spark, sm_121a, 119 GiB unified LPDDR5X)",
+  "config": "cfg_004450.bin (32^4 Nf=2 Wilson, beta=5.60, periodic, reliable_delta=0.1)",
+  "exactness_criteria": {
+    "H1_md_force_res": "<= 1e-8 (exact FP64 MdagM)",
+    "H1_metropolis_res": "<= 1e-10 (exact FP64 MdagM)",
+    "H2_fp64_parity": "||x - x_FP64|| / ||x_FP64|| < 1e-7 (@1e-10)",
+    "H3_reversibility_eq": "|dH_rt| < 1e-2, rev_link_rms < 1e-6, u_err < 1e-12, det_err < 1e-12",
+    "H4_equivariance": "eps_equiv < 1e-5 (FP32 exact projector)",
+    "H5_memory_headroom": ">= 35 GiB MemAvailable on 119 GiB Spark"
+  },
+  "exp18a_single_solve_exact_mdagm": {
+    "0.1560_1e-8": {
+      "QUDA_double": {"iters": 286, "wall_ms": 4997.7, "res": 9.948e-9, "pass": true},
+      "QUDA_single": {"iters": 286, "wall_ms": 2451.7, "res": 9.948e-9, "pass": true},
+      "QUDA_half": {"iters": 290, "wall_ms": 1419.6, "res": 9.793e-9, "pass": true},
+      "GR_FP16_ALL": {"setup_ms": 326.4, "solve_ms": 1731.3, "total_ms": 2062.3, "res": 6.928e-10, "pass": true},
+      "GR_FP8U_FP16S_NVFP4P": {"setup_ms": 331.6, "solve_ms": 1367.7, "total_ms": 1703.8, "res": 3.249e-9, "pass": true},
+      "GR_NVFP4U_FP16S_NVFP4P": {"setup_ms": 332.1, "solve_ms": 1286.8, "total_ms": 1621.5, "res": 3.516e-9, "pass": true},
+      "GR_NVFP4U_INT8Q_NVFP4P": {"setup_ms": 330.2, "solve_ms": 1246.3, "total_ms": 1581.0, "res": 1.396e-9, "pass": true}
+    },
+    "0.1560_1e-10": {
+      "QUDA_double": {"iters": 390, "wall_ms": 6788.9, "res": 9.817e-11, "pass": true},
+      "QUDA_single": {"iters": 390, "wall_ms": 3320.2, "res": 9.817e-11, "pass": true},
+      "QUDA_half": {"iters": 398, "wall_ms": 1928.4, "res": 9.748e-11, "pass": true},
+      "GR_FP16_ALL": {"setup_ms": 330.9, "solve_ms": 2647.2, "total_ms": 2984.6, "res": 1.744e-14, "sol_err_vs_quda": 1.042e-8, "pass": true},
+      "GR_FP8U_FP16S_NVFP4P": {"setup_ms": 330.9, "solve_ms": 2192.6, "total_ms": 2530.0, "res": 4.030e-14, "sol_err_vs_quda": 1.042e-8, "pass": true},
+      "GR_NVFP4U_FP16S_NVFP4P": {"setup_ms": 330.1, "solve_ms": 2138.5, "total_ms": 2475.2, "res": 2.618e-14, "sol_err_vs_quda": 1.042e-8, "pass": true},
+      "GR_NVFP4U_INT8Q_NVFP4P": {"setup_ms": 331.1, "solve_ms": 2013.6, "total_ms": 2351.4, "res": 3.225e-14, "sol_err_vs_quda": 1.042e-8, "pass": true}
+    },
+    "0.1595_1e-8": {
+      "QUDA_double": {"iters": 1270, "wall_ms": 21441.2, "res": 9.941e-9, "pass": true},
+      "QUDA_single": {"iters": 1270, "wall_ms": 10155.9, "res": 9.955e-9, "pass": true},
+      "QUDA_half": {"iters": 8000, "wall_ms": 34385.9, "res": 5.273e-7, "pass": false},
+      "GR_FP16_ALL": {"setup_ms": 327.7, "solve_ms": 4101.5, "total_ms": 4435.8, "res": 5.276e-9, "pass": true},
+      "GR_FP8U_FP16S_NVFP4P": {"setup_ms": 333.7, "solve_ms": 3272.4, "total_ms": 3612.6, "res": 5.785e-9, "pass": true},
+      "GR_NVFP4U_FP16S_NVFP4P": {"setup_ms": 326.1, "solve_ms": 3310.3, "total_ms": 3643.0, "res": 2.681e-9, "pass": true},
+      "GR_NVFP4U_INT8Q_NVFP4P": {"setup_ms": 329.0, "solve_ms": 3246.9, "total_ms": 3582.4, "res": 5.094e-9, "pass": true}
+    },
+    "0.1595_1e-10": {
+      "QUDA_double": {"iters": 1806, "wall_ms": 30398.2, "res": 9.961e-11, "pass": true},
+      "QUDA_single": {"iters": 1807, "wall_ms": 14373.2, "res": 9.881e-11, "pass": true},
+      "QUDA_half": {"iters": 8000, "wall_ms": 34438.1, "res": 5.273e-7, "pass": false},
+      "GR_FP16_ALL": {"setup_ms": 328.6, "solve_ms": 13698.6, "total_ms": 14033.9, "res": 6.565e-13, "pass": true},
+      "GR_FP8U_FP16S_NVFP4P": {"setup_ms": 330.2, "solve_ms": 11125.2, "total_ms": 11459.9, "res": 1.045e-12, "pass": true},
+      "GR_NVFP4U_FP16S_NVFP4P": {"setup_ms": 333.7, "solve_ms": 11110.0, "total_ms": 11450.2, "res": 6.491e-13, "pass": true},
+      "GR_NVFP4U_INT8Q_NVFP4P": {"setup_ms": 330.9, "solve_ms": 10143.9, "total_ms": 10479.2, "res": 1.068e-12, "pass": true}
+    },
+    "0.1601_1e-8": {
+      "QUDA_double": {"iters": 2952, "wall_ms": 49504.7, "res": 9.953e-9, "pass": true},
+      "QUDA_single": {"iters": 2953, "wall_ms": 23292.6, "res": 9.963e-9, "pass": true},
+      "QUDA_half": {"iters": 8000, "wall_ms": 34381.7, "res": 2.554e-4, "pass": false},
+      "GR_FP16_ALL": {"setup_ms": 332.3, "solve_ms": 11180.5, "total_ms": 11519.5, "res": 1.067e-11, "pass": true},
+      "GR_FP8U_FP16S_NVFP4P": {"setup_ms": 332.4, "solve_ms": 14297.5, "total_ms": 14634.4, "res": 1.091e-11, "pass": true},
+      "GR_NVFP4U_FP16S_NVFP4P": {"setup_ms": 327.3, "solve_ms": 8547.0, "total_ms": 8878.6, "res": 1.056e-11, "pass": true},
+      "GR_NVFP4U_INT8Q_NVFP4P": {"setup_ms": 330.0, "solve_ms": 9298.9, "total_ms": 9635.5, "res": 9.359e-12, "pass": true}
+    },
+    "0.1601_1e-10": {
+      "QUDA_double": {"iters": 3716, "wall_ms": 62393.8, "res": 9.955e-11, "pass": true},
+      "QUDA_single": {"iters": 4108, "wall_ms": 32421.2, "res": 9.922e-11, "pass": true},
+      "QUDA_half": {"iters": 8000, "wall_ms": 34339.1, "res": 2.554e-4, "pass": false},
+      "GR_FP16_ALL": {"setup_ms": 334.7, "solve_ms": 17150.2, "total_ms": 17491.8, "res": 6.964e-12, "pass": true},
+      "GR_FP8U_FP16S_NVFP4P": {"setup_ms": 332.7, "solve_ms": 14040.1, "total_ms": 14377.2, "res": 7.794e-12, "pass": true},
+      "GR_NVFP4U_FP16S_NVFP4P": {"setup_ms": 332.4, "solve_ms": 13589.1, "total_ms": 13928.2, "res": 7.132e-12, "pass": true},
+      "GR_NVFP4U_INT8Q_NVFP4P": {"setup_ms": 333.5, "solve_ms": 13379.6, "total_ms": 13717.4, "res": 7.054e-12, "pass": true}
+    }
+  },
+  "exp18b_live_hmc_reversibility": {
+    "k0.1595_sw_omelyan_tau0.25_4x2": {
+      "QUDA_double_FP64": {"fwd_sec": 117.17, "fwd_iters": 6648, "dH_fwd": 9.425353e7, "dH_rt": 3.263e-6, "rev_link_rms": 3.386e-11, "max_res": 9.940e-9, "peak_mem_gb": 7.72, "converged": true},
+      "QUDA_single_FP32": {"fwd_sec": 58.17, "fwd_iters": 6652, "dH_fwd": 9.425353e7, "dH_rt": 3.163e-4, "rev_link_rms": 4.880e-10, "max_res": 9.982e-9, "peak_mem_gb": 7.48, "converged": true},
+      "QUDA_half_FP16": {"fwd_sec": null, "fwd_iters": 3000, "max_res": 2.72e-4, "peak_mem_gb": 7.21, "converged": false, "fail_reason": "CG solve convergence failed"},
+      "GR_FP16_ALL": {"fwd_sec": 41.18, "fwd_iters": 632, "dH_fwd": 9.425348e7, "dH_rt": -1.824e-2, "rev_link_rms": 2.144e-8, "max_res": 9.258e-9, "peak_mem_gb": 13.91, "converged": true},
+      "GR_FP8U_FP16S_NVFP4P_k1": {"fwd_sec": 35.01, "fwd_iters": 637, "dH_fwd": 9.425348e7, "dH_rt": 3.815e-2, "rev_link_rms": 2.017e-8, "max_res": 9.587e-9, "peak_mem_gb": 14.07, "converged": true},
+      "GR_FP8U_FP16S_NVFP4P_k2": {"fwd_sec": 37.03, "fwd_iters": 679, "dH_fwd": 9.425348e7, "dH_rt": 1.001e-2, "rev_link_rms": 7.140e-8, "max_res": 6.282e-9, "peak_mem_gb": 14.02, "converged": true},
+      "GR_NVFP4U_INT8Q_NVFP4P": {"fwd_sec": 32.05, "fwd_iters": 662, "dH_fwd": 9.425352e7, "dH_rt": -2.038e-2, "rev_link_rms": 3.829e-8, "max_res": 9.790e-9, "peak_mem_gb": 13.94, "converged": true}
+    },
+    "k0.1560_equilibrium_sw_omelyan_tau0.25_4x2": {
+      "QUDA_half_FP16": {"passed": true, "fwd_sec": 18.25, "fwd_iters": 2835, "dH_fwd": 4.388418, "dH_rt": -9.499e-7, "rev_link_rms": 2.667e-11, "u_err": 2.314e-13, "det_err": 2.000e-13, "max_res": 9.979e-9},
+      "GR_NVFP4U_INT8Q_NVFP4P": {"passed": true, "fwd_sec": 20.61, "fwd_iters": 319, "dH_fwd": 4.388496, "dH_rt": -2.369e-5, "rev_link_rms": 9.036e-11, "u_err": 2.314e-13, "det_err": 1.995e-13, "max_res": 3.314e-9}
+    }
+  }
+}

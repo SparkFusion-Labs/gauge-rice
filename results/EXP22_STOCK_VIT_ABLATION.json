@@ -1,0 +1,210 @@
+{
+  "exp_id": "EXP22_STOCK_VIT_ABLATION",
+  "params": {
+    "EXP19B_UFORMER": 19548128,
+    "EXP22_STOCK_VIT": 19455072
+  },
+  "train_loss_tail40": {
+    "EXP19B_UFORMER": 0.6146916717290878,
+    "EXP22_STOCK_VIT": 0.6209654495120048
+  },
+  "L32_16cfg": {
+    "EXP19B_UFORMER_S1500": {
+      "name": "EXP19B_UFORMER_S1500",
+      "eps_equiv": 1.9060756702443352e-06,
+      "ib_ratio": 1.1964,
+      "kappas": {
+        "0.1595": {
+          "iters_mean": 25.94,
+          "iters_std": 1.39,
+          "nn_ms": 272.6,
+          "setup_ms": 369.2,
+          "solve_ms": 1798.9,
+          "wall_1rhs_ms": 2168.0,
+          "wall_12rhs_ms": 21955.6,
+          "max_res": 9.444238457945175e-07,
+          "n_pass": 16,
+          "n_total": 16
+        },
+        "0.1601": {
+          "iters_mean": 52.38,
+          "iters_std": 7.59,
+          "nn_ms": 271.2,
+          "setup_ms": 367.7,
+          "solve_ms": 3616.3,
+          "wall_1rhs_ms": 3984.0,
+          "wall_12rhs_ms": 43763.4,
+          "max_res": 9.677683010522742e-07,
+          "n_pass": 16,
+          "n_total": 16
+        },
+        "0.1602": {
+          "iters_mean": 77.0,
+          "iters_std": 43.21,
+          "nn_ms": 270.4,
+          "setup_ms": 366.9,
+          "solve_ms": 5341.4,
+          "wall_1rhs_ms": 5708.3,
+          "wall_12rhs_ms": 64463.7,
+          "max_res": 1.1997406090813456e-06,
+          "n_pass": 15,
+          "n_total": 16
+        }
+      }
+    },
+    "EXP22_STOCK_VIT_S1500": {
+      "name": "EXP22_STOCK_VIT_S1500",
+      "eps_equiv": 1.6473901850432804e-06,
+      "ib_ratio": 1.1113,
+      "kappas": {
+        "0.1595": {
+          "iters_mean": 26.88,
+          "iters_std": 1.96,
+          "nn_ms": 488.0,
+          "setup_ms": 583.0,
+          "solve_ms": 1737.4,
+          "wall_1rhs_ms": 2320.4,
+          "wall_12rhs_ms": 21431.8,
+          "max_res": 9.866615755527164e-07,
+          "n_pass": 16,
+          "n_total": 16
+        },
+        "0.1601": {
+          "iters_mean": 55.0,
+          "iters_std": 8.54,
+          "nn_ms": 487.1,
+          "setup_ms": 581.4,
+          "solve_ms": 3541.5,
+          "wall_1rhs_ms": 4122.9,
+          "wall_12rhs_ms": 43079.1,
+          "max_res": 9.991167644329835e-07,
+          "n_pass": 16,
+          "n_total": 16
+        },
+        "0.1602": {
+          "iters_mean": 80.62,
+          "iters_std": 45.98,
+          "nn_ms": 487.6,
+          "setup_ms": 582.4,
+          "solve_ms": 5183.2,
+          "wall_1rhs_ms": 5765.7,
+          "wall_12rhs_ms": 62781.1,
+          "max_res": 0.0014236749848350883,
+          "n_pass": 14,
+          "n_total": 16
+        }
+      }
+    },
+    "EXP22_STOCK_VIT_S500": {
+      "name": "EXP22_STOCK_VIT_S500",
+      "eps_equiv": 1.6552409943712642e-06,
+      "ib_ratio": 1.2372,
+      "kappas": {
+        "0.1595": {
+          "iters_mean": 26.25,
+          "iters_std": 1.6,
+          "nn_ms": 490.5,
+          "setup_ms": 587.1,
+          "solve_ms": 1707.7,
+          "wall_1rhs_ms": 2294.8,
+          "wall_12rhs_ms": 21080.0,
+          "max_res": 9.835795253820834e-07,
+          "n_pass": 16,
+          "n_total": 16
+        },
+        "0.1601": {
+          "iters_mean": 53.38,
+          "iters_std": 8.68,
+          "nn_ms": 489.7,
+          "setup_ms": 586.2,
+          "solve_ms": 3458.4,
+          "wall_1rhs_ms": 4044.7,
+          "wall_12rhs_ms": 42087.2,
+          "max_res": 9.964352329916437e-07,
+          "n_pass": 16,
+          "n_total": 16
+        },
+        "0.1602": {
+          "iters_mean": 79.38,
+          "iters_std": 46.25,
+          "nn_ms": 489.9,
+          "setup_ms": 586.5,
+          "solve_ms": 5170.1,
+          "wall_1rhs_ms": 5756.6,
+          "wall_12rhs_ms": 62627.8,
+          "max_res": 0.0016125141410157084,
+          "n_pass": 14,
+          "n_total": 16
+        }
+      }
+    }
+  },
+  "L48_tiled": {
+    "EXP19B_UFORMER_S1500": {
+      "name": "EXP19B_UFORMER_S1500",
+      "L": 48,
+      "kappas": {
+        "0.1595": {
+          "iters": 20,
+          "nn_s": 1.834,
+          "setup_s": 2.341,
+          "solve_s": 8.642,
+          "wall_1rhs_s": 10.983,
+          "wall_12rhs_s": 106.042,
+          "res": 6.799330662943248e-07
+        },
+        "0.1601": {
+          "iters": 29,
+          "nn_s": 1.487,
+          "setup_s": 1.993,
+          "solve_s": 12.507,
+          "wall_1rhs_s": 14.5,
+          "wall_12rhs_s": 152.076,
+          "res": 9.239001883543096e-07
+        },
+        "0.1602": {
+          "iters": 33,
+          "nn_s": 1.439,
+          "setup_s": 1.945,
+          "solve_s": 14.228,
+          "wall_1rhs_s": 16.173,
+          "wall_12rhs_s": 172.685,
+          "res": 7.722987902525347e-07
+        }
+      }
+    },
+    "EXP22_STOCK_VIT_S1500": {
+      "name": "EXP22_STOCK_VIT_S1500",
+      "L": 48,
+      "kappas": {
+        "0.1595": {
+          "iters": 22,
+          "nn_s": 2.887,
+          "setup_s": 3.399,
+          "solve_s": 9.417,
+          "wall_1rhs_s": 12.817,
+          "wall_12rhs_s": 116.406,
+          "res": 6.719509997310524e-07
+        },
+        "0.1601": {
+          "iters": 30,
+          "nn_s": 2.53,
+          "setup_s": 3.042,
+          "solve_s": 12.848,
+          "wall_1rhs_s": 15.89,
+          "wall_12rhs_s": 157.218,
+          "res": 7.796007253091375e-07
+        },
+        "0.1602": {
+          "iters": 32,
+          "nn_s": 2.529,
+          "setup_s": 3.038,
+          "solve_s": 13.656,
+          "wall_1rhs_s": 16.694,
+          "wall_12rhs_s": 166.91,
+          "res": 9.842627832767903e-07
+        }
+      }
+    }
+  }
+}

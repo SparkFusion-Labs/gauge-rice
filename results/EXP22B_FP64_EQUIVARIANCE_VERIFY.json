@@ -1,0 +1,17 @@
+{
+  "exp_id": "EXP22B_FP64_EQUIVARIANCE_VERIFY",
+  "lattice": "8^4 Haar-random U and site-local Omega(x) (CPU-only, zero GPU)",
+  "metric": "eps_equiv = ||Pi[U^Omega](Omega v) - Omega(Pi[U] v)||_2 / ||Omega(Pi[U] v)||_2, Pi = P P^dag",
+  "results": {
+    "FP64": {
+      "EXP19B_Axial_ViT_FiLM_GaugeRICE": 2.223529641662555e-15,
+      "EXP22_Stock_ViT_GaugeRICE": 2.073030598594773e-15,
+      "Vanilla_ViT_No_GaugeRICE": 1.4457919509054025
+    },
+    "FP32": {
+      "EXP19B_Axial_ViT_FiLM_GaugeRICE": 5.680813615072111e-07,
+      "EXP22_Stock_ViT_GaugeRICE": 4.936276809530682e-07,
+      "Vanilla_ViT_No_GaugeRICE": 1.445789098739624
+    }
+  }
+}

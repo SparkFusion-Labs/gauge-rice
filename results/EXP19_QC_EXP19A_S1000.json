@@ -1,0 +1,17 @@
+{
+  "tag": "EXP19A_S1000",
+  "weights": "./weights/exp19a_champ08_ms_step1000.grice",
+  "rope_mode": 0,
+  "n_params": 19548128,
+  "n_cfgs": 16,
+  "link_prec": 1,
+  "spinor_prec": 0,
+  "P_prec": 2,
+  "eps_equiv_bf16": -1,
+  "mem_avail_gb": 108.003,
+  "kappas": {
+    "0.1595": {"iters_mean": 27, "iters_std": 1.65831, "setup_ms": 284.266, "solve_ms": 1068.95, "wall_1rhs_s": 1.35321, "wall_12rhs_s": 13.1116, "max_res": 9.99635e-07, "n_pass": 16, "n_total": 16},
+    "0.1601": {"iters_mean": 50.5, "iters_std": 6.16441, "setup_ms": 284.767, "solve_ms": 1984.98, "wall_1rhs_s": 2.26974, "wall_12rhs_s": 24.1045, "max_res": 9.86982e-07, "n_pass": 16, "n_total": 16},
+    "0.1602": {"iters_mean": 60.625, "iters_std": 11.005, "setup_ms": 284.54, "solve_ms": 2381.9, "wall_1rhs_s": 2.66644, "wall_12rhs_s": 28.8673, "max_res": 9.70091e-07, "n_pass": 16, "n_total": 16}
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "tag": "EXP08_ORIG_1577",
+  "weights": "./weights/exp08_19.5m_nc12_champion.grice",
+  "rope_mode": 0,
+  "n_params": 19548128,
+  "n_cfgs": 16,
+  "link_prec": 1,
+  "spinor_prec": 0,
+  "P_prec": 2,
+  "eps_equiv_bf16": -1,
+  "mem_avail_gb": 107.641,
+  "kappas": {
+    "0.1595": {"iters_mean": 24.4375, "iters_std": 1.69443, "setup_ms": 283.767, "solve_ms": 973.152, "wall_1rhs_s": 1.25692, "wall_12rhs_s": 11.9616, "max_res": 9.96679e-07, "n_pass": 16, "n_total": 16},
+    "0.1601": {"iters_mean": 45.75, "iters_std": 6.13901, "setup_ms": 284.263, "solve_ms": 1805.19, "wall_1rhs_s": 2.08945, "wall_12rhs_s": 21.9466, "max_res": 9.83998e-07, "n_pass": 16, "n_total": 16},
+    "0.1602": {"iters_mean": 55.25, "iters_std": 11.8664, "setup_ms": 284.336, "solve_ms": 2184.82, "wall_1rhs_s": 2.46915, "wall_12rhs_s": 26.5022, "max_res": 9.8403e-07, "n_pass": 16, "n_total": 16}
+  }
+}

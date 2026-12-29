@@ -1,0 +1,1038 @@
+\documentclass[aps,prd,10pt,twocolumn,superscriptaddress,nofootinbib,floatfix]{revtex4-2}
+
+\usepackage{amsmath,amssymb,amsfonts,bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
+
+\newcommand{\SU}{\mathrm{SU}}
+\newcommand{\SE}{\mathrm{SE}}
+\newcommand{\Tr}{\mathrm{Tr}}
+\newcommand{\Dc}{D_c}
+
+\begin{document}
+
+\title{Self-Supervised Adaptive Multigrid Setup for 4D Lattice QCD\\
+with Standard Transformer Architectures}
+
+\author{B.~G.~Lasscock}
+\email{blasscoc@sparkfusionlabs.com}
+\affiliation{Spark Fusion Labs}
+
+\date{\today}
+
+\begin{abstract}
+Building on recent machine-learning preconditioners for lattice QCD, we show that standard Transformer components trained self-supervised on inexpensive heavy-sea $32^4$ gauge configurations can accelerate exact single-right-hand-side four-dimensional Wilson-Dirac Hybrid Monte Carlo (HMC) on $32^4$--$64^4$ lattices.
+Adaptive multigrid removes critical slowing down in Dirac inversions, but iteratively rebuilding its prolongator on every molecular-dynamics step carries high setup and memory overhead in single-right-hand-side HMC.
+We train a deterministic neural surrogate solely for the two-level prolongator using a label-free near-null-space projection objective, while keeping fine-grid smoothing, exact Galerkin coarsening, and double-precision outer defect correction as exact numerical linear algebra integrated with unmodified upstream \texttt{QUDA}.
+Isolating exact local $\SU(3)$ gauge equivariance at the block boundary via spanning-tree parallel transport allows standard Transformer layers to execute directly on the coarse lattice without custom fine-grid equivariant kernels.
+Evaluated zero-shot at lighter quark masses and up to $16\times$ larger volumes on a single NVIDIA DGX Spark workstation, amortized setup cuts $48^4$ multigrid setup time by $75\times$--$91\times$ relative to the \texttt{QUDA} multigrid baseline and enables 8-bit and 4-bit V-cycles inside exact double-precision refinement.
+In light-quark single-right-hand-side inversions across $32^4$--$64^4$, exact double-precision normal-equation solves run $1.8\times$--$2.2\times$ faster than half-precision \texttt{QUDA} conjugate gradient ($2.2\times$--$3.6\times$ faster than single-precision conjugate gradient, including $3.1\times$ on a tiled near-critical $64^4$ background where half-precision conjugate gradient stalls), while matched single-precision direct solves run $1.7\times$--$2.6\times$ faster than \texttt{QUDA} BiCGStab ($23\times$--$29\times$ faster than single-right-hand-side \texttt{QUDA} multigrid).
+The same $32^4$-trained weights sustain concurrent two-chain $48^4$ dynamical HMC and live single-GPU $64^4$ Hasenbusch HMC ($1.25\times$ faster than \texttt{QUDA} conjugate gradient even on early-thermalization backgrounds) where classical multigrid exceeds memory.
+We also identify where unpreconditioned solvers remain competitive at heavy quark mass or early thermalization and where 8-bit V-cycles outperform 4-bit arithmetic in single-pass direct solves near the chiral limit.
+\end{abstract}
+
+\maketitle
+
+% ==============================================================================
+\section{Introduction}
+\label{sec:intro}
+% ==============================================================================
+
+Numerical simulations of four-dimensional lattice quantum chromodynamics (LQCD)~\cite{wilson1974} spend most of their wall-clock time inverting large, sparse, ill-conditioned lattice Dirac operators,
+\begin{equation}
+\bigl(D^\dagger D\bigr)[U,\kappa]\, x = \phi,
+\label{eq:dirac_normal}
+\end{equation}
+during Hybrid Monte Carlo (HMC)~\cite{duane1987} gauge generation and hadronic correlation-function measurements.
+For the Wilson-Dirac operator~\cite{wilson1974}, the largest singular value is $O(1)$ in lattice units while the lowest singular values crowd near zero as the bare quark mass decreases ($\kappa \to \kappa_c$) and the lattice spacing shrinks ($a \to 0$).
+Consequently, the condition number scales as $\kappa_{\mathrm{cond}}(D) \propto (a m_q)^{-1}$ and that of the normal operator as $\kappa_{\mathrm{cond}}(D^\dagger D) \propto (a m_q)^{-2}$~\cite{gattringer2010}.
+Even with even-odd preconditioning~\cite{degrand1990}, standard Krylov solvers such as even-odd Conjugate Gradient (\texttt{EO-CG}) or BiCGStab require iteration counts scaling as $\sqrt{\kappa_{\mathrm{cond}}(D^\dagger D)} \propto (a m_q)^{-1}$ and suffer critical slowing down near the chiral limit~\cite{luscher2007,frommer2014}.
+
+Efforts to accelerate GPU Dirac inversions toward the chiral limit address two distinct factors: the memory traffic per matrix-vector product and the total number of solver iterations.
+On the memory-traffic side, Clark, Babich, Barros, Brower, and Rebbi~\cite{clark2010} showed that four-dimensional Wilson-Dirac stencils perform roughly one floating-point operation per byte transferred, well below the GPU's compute-to-bandwidth ratio (the number of floating-point operations the chip can execute per byte fetched from off-chip memory), leaving arithmetic units waiting on memory transfers.
+In their open-source GPU library \texttt{QUDA}~\cite{clark2010}, lowering stencil storage precision on a GTX 280 raised Wilson-Dirac throughput from $\sim 40\,\mathrm{GFLOP/s}$ (\texttt{FP64}) to $\sim 135\,\mathrm{GFLOP/s}$ (\texttt{FP32}) and $\sim 212\,\mathrm{GFLOP/s}$ (16-bit fixed-point ``half'' with a per-site \texttt{FP32} scale), allowing reliable-update \texttt{FP64}/16-bit Krylov solvers to sustain over $100\,\mathrm{GFLOP/s}$ at double-precision accuracy (though half-precision iteration counts still grow at light quark masses~\cite{clark2010}).
+Subsequent \texttt{QUDA} developments extended mixed-precision storage to 8-bit fixed-point (``quarter'') preconditioning~\cite{tu2021} and custom 20-bit/30-bit bit-packed shared-exponent fixed-point formats to increase precision at fixed memory traffic~\cite{clark2023bang}, and harnessed Tensor Cores on the dense fifth-dimension operator of M\"obius domain-wall fermions inside a multi-splitting reduced-$L_s$ preconditioner, achieving $31\%$--$51\%$ strong-scaling speedups over standard CG on multi-node GPU clusters~\cite{tu2021}.
+On the iteration-count side, L\"uscher demonstrated the local coherence of infrared (IR) near-null quark modes in four-dimensional QCD~\cite{luscher2007}, while Brannick \textit{et al.}~\cite{brannick2008} introduced adaptive smoothed-aggregation multigrid for the two-dimensional Schwinger normal operator $D^\dagger D$. Babich \textit{et al.}~\cite{babich2010} and Frommer \textit{et al.}~\cite{frommer2014} then formulated chirality-preserving adaptive algebraic multigrid (\texttt{AMG}) directly for the four-dimensional Wilson-Dirac operator $D$.
+By constructing a chirality-preserving block prolongator $P$ built from locally coherent near-null-space vectors and an exact Galerkin coarse operator $\Dc = P^\dagger D P$, adaptive multigrid combines a coarse-grid IR correction (restricting the residual via $P^\dagger$, solving on the coarse grid with $\Dc$, and prolongating the correction back via $P$) with local fine-grid ultraviolet (UV) post-smoothing (typically $V(0,\nu)$ cycles without pre-smoothing), forming a multigrid V-cycle.
+This multigrid cycle (and its multilevel extensions) keeps outer Krylov iteration counts at $O(10)$--$O(50)$ independent of quark mass, cuts solve-only floating-point cost by $3\times$--$15\times$ over CG on anisotropic $32^3 \times 96$ lattices toward the critical mass~\cite{babich2010}, achieves $22\times$--$29\times$ CPU solve speedups on large clover-improved lattices (such as $48^4$ and $64^4$)~\cite{frommer2014}, and delivers up to $10\times$ solve-only GPU speedups in fine-grained \texttt{QUDA} multigrid~\cite{clark2016}.
+
+Since early GPU lattice solvers~\cite{clark2010}, the peak compute-to-bandwidth ratio of GPU hardware (from scalar \texttt{FP32} to dense 4-bit Tensor Cores) has grown by more than two orders of magnitude, rising from $6.6\,\mathrm{FLOP/byte}$ on the GTX 280 used in Ref.~\cite{clark2010} ($933\,\mathrm{GFLOP/s}$ \texttt{FP32} at $141.7\,\mathrm{GB/s}$) to $1{,}830\,\mathrm{FLOP/byte}$ in dense 4-bit precision on the $128\,\mathrm{GB}$ \texttt{GB10} DGX Spark ($500\,\mathrm{TFLOP/s}$ dense \texttt{NVFP4} at $273\,\mathrm{GB/s}$ unified memory~\cite{nvidia_gb10_2025}).
+Like datacenter Blackwell systems (\texttt{B200}/\texttt{GB200})~\cite{nvidia_blackwell2024}, the \texttt{GB10} incorporates fifth-generation Tensor Cores with native \texttt{FP8} and \texttt{NVFP4}, a hardware-supported 4-bit floating-point format~\cite{nvidia_blackwell2024,nvidia_nvfp4_2025} that extends native hardware precision beyond the 16-bit and 8-bit fixed-point formats explored in earlier LQCD solver studies~\cite{clark2010,tu2021} (and complementary 20-bit/30-bit shared-exponent formats~\cite{clark2023bang}; details of the 4-bit format and Blackwell roofline are summarized in Appendix~\ref{app:blackwell}).
+This hardware evolution reflects a broader trend in modern deep-learning workloads toward dense low-precision Tensor Core matrix multiplications, SRAM-tiled FlashAttention~\cite{dao2022flash}, and sub-8-bit compression~\cite{rouhani2023mx} to maximize throughput under tight memory bandwidth.
+
+Dynamical HMC poses two coupled bottlenecks because each molecular-dynamics step requires solving Eq.~\eqref{eq:dirac_normal} for a single pseudofermion right-hand side $\phi$ ($1$-RHS) on an evolving gauge field $U$.
+Near the chiral limit, $\kappa_{\mathrm{cond}}(D^\dagger D) \propto (a m_q)^{-2}$ grows large and low-precision mantissas run out of resolution relative to the spectral spread.
+As established in prior mixed-precision LQCD studies~\cite{clark2010,clark2023bang}, round-off error in unpreconditioned Krylov solvers then degrades orthogonality and causes stagnation or breakdown.
+Adaptive multigrid avoids this barrier by keeping outer Krylov iteration counts at $O(10)$--$O(50)$ independent of quark mass~\cite{babich2010,frommer2014}, allowing \texttt{QUDA-MG} to execute fine-level smoothing in 16-bit fixed-point precision inside mixed-precision cycles~\cite{clark2016} and enabling 8-bit fixed-point storage in \texttt{QUDA} preconditioners~\cite{tu2021}.
+Blackwell's native \texttt{FP8} and 4-bit \texttt{FP4} (\texttt{E2M1}) formats~\cite{nvidia_blackwell2024,nvidia_nvfp4_2025} make it natural to test whether multigrid conditioning lets V-cycles extend down to 4 bits.
+
+In hadron spectroscopy and other measurement workflows, classical \texttt{QUDA-MG} explicitly amortizes its setup cost across $O(10^5)$--$O(10^6)$ solves on a fixed gauge configuration~\cite{clark2016}, and batching multiple right-hand sides further increases data reuse~\cite{clark2016}.
+In live $1$-RHS HMC gauge generation, however, $U_\mu(x)$ evolves along the molecular-dynamics trajectory so setup overhead can no longer be amortized across many right-hand sides~\cite{tu2021}.
+Production codes avoid rebuilding $P$ from scratch at every step by applying periodic subspace updates (such as \texttt{updateMultigridQuda} in \texttt{QUDA} or lightweight refreshes in \texttt{DD-$\alpha$AMG}~\cite{bacchio2016}).
+Nevertheless, iterative subspace construction and updates remain memory-bandwidth bound and retaining a persistent multilevel hierarchy incurs a large memory footprint on large four-dimensional volumes (Sec.~\ref{sec:blackwell}), while history-dependent updates require tight solver tolerances to preserve HMC reversibility~\cite{bacchio2016}.
+Offloading prolongator ($P$) construction onto Blackwell's Tensor Cores via a deterministic, stateless neural surrogate $P_\theta(U)$ offers a direct path to retain multigrid convergence and sub-8-bit V-cycle bandwidth compression in live $1$-RHS HMC without persistent iterative setup overhead.
+
+Recent work has explored machine learning to amortize Dirac preconditioner construction across gauge configurations without biasing physics observables.
+Sun \textit{et al.}~\cite{sun2026} introduced a zero-label operator-learning framework in the two-dimensional $U(1)$ Schwinger model that maps the gauge field $U$ to an effective field $\tilde{U}$, defining a sparse preconditioner $\Gamma = D^\dagger D[\tilde{U}]$ (and powers $\Gamma^p$) inside preconditioned CG with zero-shot volume transfer.
+Because that local sparse preconditioner lacks a coarse-grid hierarchy, it reduces CG iterations without deflating long-wavelength infrared modes.
+For four-dimensional $\SU(3)$ lattice QCD, Lehner and Wettig~\cite{lehner2024} formulated gauge-equivariant multigrid pooling and unpooling layers trained per configuration on $8^3 \times 16$ lattices, while Pfahler, Kn\"uttel, Lehner, and Wettig~\cite{pfahler2026} built on lattice gauge-equivariant convolutional networks~\cite{favoni2022} to develop a parallel-transport and spin-linear (\texttt{PT}+\texttt{L}) GENN preconditioner (without pooling) that trains without exact inverses and transfers without retraining to unseen quenched gauge configurations.
+Nagai, Ohno, and Tomiya~\cite{nagai2025cask} introduced \textsc{CASK}, a gauge-covariant Transformer layer based on Frobenius inner products of links and extended staples for self-learning HMC.
+Because these exact gauge-equivariant lattice architectures rely on custom parallel-transport convolutions or staple-inner-product attention at every layer~\cite{favoni2022,lehner2024,pfahler2026,nagai2025cask}, they cannot directly run the unmodified dense low-precision Tensor Core matrix multiplications and FlashAttention kernels~\cite{dao2022flash} widely used in modern deep learning.
+To preserve exact local $\SU(3)$ gauge equivariance without giving up those GPU primitives, we isolate all gauge-covariant operations at the $O(N)$ $4^4$-block tokenizer and de-tokenizer boundary via local maximal-tree parallel transport (\textsc{Gauge-RICE}), leaving the Transformer backbone to operate strictly on gauge-invariant coarse-block scalars while exact analytic Galerkin coarsening ($\Dc = P^\dagger D P$) handles all inter-block color transport.
+
+In this paper, we formulate and evaluate this boundary-canonicalized architecture inside \texttt{QUDA} and Babich's adaptive multigrid solver to make Blackwell hardware work efficiently for exact 4D LQCD.
+Following the label-free training paradigm shared by recent neural lattice-gauge-theory preconditioners~\cite{sun2026,pfahler2026} and physical-coordinate scientific representation learning~\cite{gajula2026,lasscock2026image}, we train strictly self-supervised without computing labeled quark propagators $D^{-1}b$.
+Our model minimizes a local near-null-space projection objective on cheap smoothed test vectors from $32^4$ gauge configurations before zero-shot deployment on $48^4$ and $64^4$ lattices.
+Specifically, we offload only the multigrid prolongator setup ($P$) onto Blackwell's Tensor Cores via a deterministic Isotropic 4D Axial Vision Transformer, keeping fine smoothing, exact Galerkin coarsening ($\Dc = P^\dagger D P$), and outer \texttt{FP64} defect correction as exact numerical linear algebra, with outer \texttt{FP64} residuals, fermion forces, and Metropolis evaluation handled by unmodified upstream \texttt{QUDA}.
+We pair our $O(N)$ local $\SU(3)$ parallel-transport boundary (\textsc{Gauge-RICE}) with four-dimensional toroidal physical-scale rotary position embeddings (RoPE) adapted from subsurface geophysics~\cite{gajula2026,lasscock2026image}, an isotropic 4D axial backbone~\cite{ho2019axial,li2023factformer}, and a Feature-wise Linear Modulation (\texttt{FiLM}) fine-site decoder~\cite{perez2018film}.
+A parameter-matched vanilla stock ViT ablation isolates the contribution of the two physics bridges from the axial backbone and \texttt{FiLM} decoder.
+On a single $128\,\mathrm{GB}$ Blackwell \texttt{GB10} GPU, Tensor-Core prolongator setup accelerates thermalized $48^4$ multigrid setup by $75\times$--$91\times$ over classical \texttt{QUDA-MG} ($1.99\,\mathrm{s}$ vs.\ $149.8$--$180.4\,\mathrm{s}$) and enables $3.2\times$-compressed \texttt{FP8} and hardware 4-bit \texttt{FP4} (\texttt{E2M1}) V-cycles inside an exact \texttt{FP64} defect-correction solver that converges to exact \texttt{FP64} residual tolerances.
+Across $32^4$, $48^4$, and $64^4$ lattices, we map the convergence and throughput trade-off between 4-bit and \texttt{FP8} V-cycles down to near-physical valence quark mass, demonstrate zero-shot $48^4$ dynamical HMC relaxation and exact quark-propagator parity (with host spectroscopy validated on a $32^4$ \texttt{QUDA} reference ensemble against published SESAM~\cite{eicker1999} and T$\chi$L~\cite{orth2005} benchmarks), and demonstrate a live single-GPU $64^4$ near-critical ($\kappa=0.1602$) Hasenbusch HMC stress test where classical \texttt{QUDA-MG} exhausts memory.
+
+Section~\ref{sec:mg} reviews two-level chirality-split adaptive multigrid and our self-supervised near-null-space objective.
+Section~\ref{sec:arch} describes \textsc{Gauge-RICE} tokenization, four-dimensional physical-scale periodic RoPE, and our Isotropic 4D Axial ViT architecture.
+Section~\ref{sec:blackwell} details our reference Blackwell GB10 architecture (and its accelerator commonality with datacenter Blackwell systems), our \texttt{QUDA} baseline and integration boundary, our mixed-precision V-cycle, exact \texttt{FP64} defect correction, and unified-memory co-design.
+Section~\ref{sec:results} presents exact physics verification gates, the domain-shift and reduced-precision benchmarks across $32^4$--$64^4$ lattices, live $48^4$ two-chain thermalization, and live $64^4$ Hasenbusch HMC.
+Section~\ref{sec:discussion} summarizes our conclusions and outlines scope boundaries and future directions, with implementation hyperparameters in Appendix~\ref{app:impl}, Blackwell/\texttt{NVFP4} hardware details in Appendix~\ref{app:blackwell}, and the physics-gated optimization ledger (\texttt{EXP01}--\texttt{EXP22}) in Appendix~\ref{app:autoresearch}.
+
+% ==============================================================================
+\section{Adaptive Multigrid Formulation and Self-Supervised Setup}
+\label{sec:mg}
+% ==============================================================================
+
+\subsection{Wilson-Dirac Operator and Chirality-Split Galerkin Multigrid}
+
+To isolate solver, preconditioning, and mixed-precision behavior without the additional tuning variable of $O(a)$ improvement ($c_{\mathrm{SW}}$), we study two degenerate flavors ($N_f = 2$) of unimproved Wilson fermions coupled to the standard Wilson plaquette gauge action at $\beta = 5.60$ on a four-dimensional hypercubic torus $\Lambda = \mathbb{Z}_L^4$ with periodic boundary conditions.
+This canonical action retains full four-dimensional $\SU(3)$ gauge symmetry and chiral critical slowing down while providing established hadron-spectrum baselines from the SESAM~\cite{eicker1999} and T$\chi$L~\cite{orth2005} collaborations. Incorporating improved clover terms and $N_f = 2+1$ ensembles is left to future work.
+Because lighter dynamical sea quarks shift the effective gauge coupling upward, the unimproved $N_f = 2$ action at $\beta = 5.60$ has two distinct chiral limits that we keep strictly separate throughout this study. The valence critical coupling on heavy-sea ($\kappa_{\mathrm{sea}} = 0.1560$) gauge backgrounds lies at $\kappa_c^{\mathrm{val}} \approx 0.16035$, whereas the full dynamical chiral limit lies lower at $\kappa_c^{\mathrm{dyn}} = 0.158507^{+41}_{-44} \approx 0.15851$~\cite{eicker1999}.
+Self-supervised training and $32^4$ partially quenched solver benchmarks use dynamical $\kappa_{\mathrm{sea}} = 0.1560$ backgrounds ($m_\pi \approx 900\,\mathrm{MeV}$, $\langle P \rangle = 0.5698$), sweeping $\kappa_{\mathrm{val}} \in [0.1560, 0.1602]$ to test Dirac conditioning down to near-physical valence pion masses.
+Standalone $48^4$ benchmarks use a thermalized $48^4$ dynamical configuration ($\kappa_{\mathrm{sea}} = 0.1580$, $\langle P \rangle = 0.5729$) evaluated at unitary $\kappa = 0.1580$ and near-critical $\kappa = 0.1583$.
+At $64^4$, we evaluate both a dynamical early-thermalization configuration ($\langle P \rangle = 0.5495$, $\kappa = 0.1602$) and an explicitly tagged periodically replicated $2^4$ copy of a held-out $32^4$ configuration (\texttt{tiled\_32}, $\langle P \rangle = 0.5698$, $\kappa \in \{0.1601, 0.1602\}$) to isolate equilibrated-plaquette near-critical systems scaling (noting that periodic replication repeats wavelengths $\lambda \le 32$ without introducing genuine $\lambda \in (32, 64]$ modes, whereas all other lattices and all live $48^4$ and $64^4$ HMC runs are native dynamical configurations).
+Unitary dynamical $48^4$ HMC thermalization and hadron spectroscopy operate at the canonical T$\chi$L benchmark point $\kappa_{\mathrm{sea}} = \kappa_{\mathrm{val}} = 0.1580$ ($m_\pi = 0.4896(94)\,\mathrm{GeV} \approx 490\,\mathrm{MeV}$ using $r_0 = 0.5\,\mathrm{fm}$, $m_\pi/m_\rho = 0.566(17) \approx 0.57$~\cite{orth2005}), roughly half the pion mass of the training ensemble ($m_\pi \approx 900\,\mathrm{MeV}$), simultaneously testing zero-shot transfer in volume ($32^4 \to 48^4$) and sea quark mass ($\kappa_{\mathrm{sea}} = 0.1560 \to 0.1580$).
+Finally, a short-trajectory live $64^4$ Hasenbusch HMC run at $\kappa = 0.1602$ ($\kappa_{\mathrm{hb}} = 0.1580$) on early-thermalization ($\langle P \rangle = 0.541 \to 0.550$) backgrounds serves specifically as a single-GPU unified-memory and near-critical solver stress test at $16\times$ training volume, rather than an equilibrated $\beta = 5.60$ ensemble above $\kappa_c^{\mathrm{dyn}}$.
+For a gauge configuration $U = \{U_\mu(x) \in \SU(3)\}_{x\in\Lambda,\mu\in\{0,1,2,3\}}$, the Wilson-Dirac operator acts on a quark spinor field $\psi(x) \in \mathbb{C}^{12}$ (three colors $\times$ four Dirac spins) as
+\begin{equation}
+\begin{aligned}
+\bigl(D[U]\psi\bigr)(x) &= \psi(x) - \kappa \sum_{\mu=0}^{3} \Bigl[(1 - \gamma_\mu) U_\mu(x)\psi(x+\hat\mu) \\
+&\quad + (1 + \gamma_\mu) U_\mu^\dagger(x-\hat\mu)\psi(x-\hat\mu) \Bigr],
+\end{aligned}
+\label{eq:wilson_dirac}
+\end{equation}
+where $\kappa = (2 m_0 + 8)^{-1}$ is the hopping parameter and $D[U]$ satisfies $\gamma_5$-Hermiticity, $\gamma_5 D[U] \gamma_5 = D^\dagger[U]$.
+Under an arbitrary site-dependent local gauge transformation $\Omega(x) \in \SU(3)$, links and spinors transform as
+\begin{equation}
+U_\mu(x) \mapsto \Omega(x)\, U_\mu(x)\, \Omega^\dagger(x+\hat\mu), \qquad
+\psi(x) \mapsto \Omega(x)\, \psi(x),
+\label{eq:gauge_transform}
+\end{equation}
+so the Dirac operator transforms covariantly as $D[U^\Omega] = \Omega\, D[U]\, \Omega^\dagger$.
+
+Following Babich \textit{et al.}~\cite{babich2010}, we partition $\Lambda$ into non-overlapping $4^4$ spacetime aggregation blocks ($256$ fine sites per coarse site), forming a coarse torus $\Lambda_c = \mathbb{Z}_{L_b}^4$ with $L_b = L/4$ ($L_b = 4, 8, 12, 16$ for $L = 16, 32, 48, 64$).
+On each coarse block $b \in \Lambda_c$, a chirality-split prolongator $P$ maps a $12$-component coarse vector $e_c(b) \in \mathbb{C}^{12}$ ($N_c = 12$: $6$ degrees of freedom per chiral sector $\chi \in \{+,-\}$) onto the fine quark spinors supported at the $256$ fine sites $x \in b$ via a block-diagonal $12 \times 12$ matrix $P_x$ per site:
+\begin{equation}
+\bigl(P e_c\bigr)(x) = P_x\, e_c(b), \qquad
+P_x = \begin{pmatrix} P_x^{(+)} & 0 \\ 0 & P_x^{(-)} \end{pmatrix},
+\label{eq:prolongator_master}
+\end{equation}
+where each chiral block $P_x^{(\chi)} \in \mathbb{C}^{6\times 6}$ maps the $6$ coarse modes of chirality $\chi$ onto the $2\text{ spin}\times 3\text{ color}$ fine spinor components projected by $\Pi_\pm = \frac{1}{2}(1 \pm \gamma_5)$.
+This block structure guarantees $\gamma_5 P = P \gamma_{5,c}$ with $\gamma_{5,c} = \mathrm{diag}(+I_6, -I_6)$ on each coarse site, preserving exact $\gamma_5$-Hermiticity on the coarse grid.
+Block-orthonormalizing the columns within each chiral sector enforces
+\begin{equation}
+\sum_{x\in b} P_x^{(\chi)\dagger} P_x^{(\chi)} = I_6 \quad \Longleftrightarrow \quad P^\dagger P = I_{12|\Lambda_c|},
+\label{eq:prolongator_ortho}
+\end{equation}
+so the restriction operator is $R = P^\dagger$ and the exact Galerkin coarse Dirac operator is
+\begin{equation}
+\Dc = P^\dagger D[U] P.
+\label{eq:galerkin}
+\end{equation}
+Each two-level $V(0,\nu_{\mathrm{post}})$ cycle combines an inner solve of the $256\times$-smaller coarse system $\Dc e_c = P^\dagger r$ (which removes slow IR error modes inside $\mathrm{span}(P)$) with fine-grid post-smoothing using red-black successive over-relaxation (\texttt{RB-SOR}, which damps UV error modes locally).
+The entire V-cycle is exact numerical linear algebra. The neural network's sole role is to generate $P[U]$ in one amortized forward pass rather than through iterative per-configuration setup.
+
+\subsection{Self-Supervised Zero-Label Near-Null-Space Objective}
+
+In four-dimensional adaptive multigrid~\cite{babich2010,frommer2014}, $P$ accelerates convergence when its local block columns span the low-lying near-null modes of $D[U]$, a property enabled in QCD by the local coherence of IR eigenmodes across $4^4$ blocks~\cite{luscher2007}.
+To avoid generating expensive labeled quark propagators $D^{-1} b$ (and overfitting to specific source positions), we train strictly self-supervised on a near-null-space projection loss.
+
+Following inexact inverse iteration~\cite{luscher2007} and adaptive-multigrid test-vector construction~\cite{brannick2008,babich2010,frommer2014}, on each training step we generate $K = 6$ approximate IR test vectors $\{v_{\mathrm{IR}}^{(a)}\}_{a=1}^{K}$ on the fly directly from $D[U]$ (without running classical multigrid setup) by applying two passes of $32$-iteration BiCGStab inverse iteration ($v_{\mathrm{IR}}^{(a)} \approx D[U]^{-2}\eta^{(a)}$) to random complex Gaussian spinors $\eta^{(a)}$, typically yielding $\|D[U] v_{\mathrm{IR}}^{(a)}\| / \|v_{\mathrm{IR}}^{(a)}\| \lesssim 0.04$ near the chiral limit.
+Given the network's block-orthonormal prolongator $P_\theta[U]$, we minimize the exact orthogonal-complement projection residual
+\begin{equation}
+\mathcal{L}(\theta; U) = \frac{1}{K} \sum_{a=1}^{K}
+\frac{\bigl\|\bigl(I - P_\theta[U]\, P_\theta^\dagger[U]\bigr)\, v_{\mathrm{IR}}^{(a)}\bigr\|_2^2}{\bigl\|v_{\mathrm{IR}}^{(a)}\bigr\|_2^2}.
+\label{eq:ir_loss}
+\end{equation}
+Equation~\eqref{eq:ir_loss} directly maximizes the subspace overlap between $\mathrm{span}(P_\theta[U])$ and the infrared spectrum of $D[U]$, is invariant under unitary basis rotations within each coarse block, and is strictly gauge-invariant whenever $P_\theta[U^\Omega] = \Omega\, P_\theta[U]\, \Omega_c^\dagger$ for a block-diagonal coarse unitary $\Omega_c$ (Sec.~\ref{sec:arch}).
+
+All models in this study (both our Isotropic 4D Axial ViT and the parameter-matched stock ViT ablation) are trained exclusively on $318$ dynamical $32^4$ gauge configurations ($\beta = 5.60, \kappa_{\mathrm{sea}} = 0.1560$, drawn from two independent HMC chains while holding two separate chains out for evaluation) using random hypercubic $16^4$ ($75\%$) and $24^4$ ($25\%$) crops across $\kappa_{\mathrm{val}} \in [0.1560, 0.1602]$ for $1{,}500$ AdamW steps ($\approx 57\,\mathrm{min}$ on one GB10 GPU).
+No $48^4$ or $64^4$ configurations appear during training, so all $48^4$ and $64^4$ results in Sec.~\ref{sec:results} are strict zero-shot volume transfer.
+
+% ==============================================================================
+\section{Gauge-Equivariant Isotropic 4D Axial ViT Architecture}
+\label{sec:arch}
+% ==============================================================================
+
+\subsection{Boundary Canonicalization vs.\ Per-Layer Gauge Equivariance}
+
+Standard vision or video patchification cannot be applied directly to $U_\mu(x)$.
+In images and video, pixels inside a patch share a single global RGB coordinate frame, so linear patch projection or averaging is well defined.
+In lattice QCD, every site $x \in \Lambda$ carries an independent local $\SU(3)$ color basis (or color frame) subject to arbitrary local rotations $\Omega(x)$ [Eq.~\eqref{eq:gauge_transform}].
+Averaging or linearly combining links across sites in a $4^4$ patch mixes incompatible local color frames and breaks gauge equivariance (quantified in Sec.~\ref{sec:results}).
+Existing gauge-equivariant lattice networks (lattice gauge-equivariant CNNs~\cite{favoni2022}, parallel-transport convolutional networks for 2D pseudofermion normalizing flows~\cite{abbott2022}, GENN preconditioners~\cite{lehner2024,pfahler2026}, and staple-based covariant attention \textsc{CASK}~\cite{nagai2025cask}) enforce symmetry by building custom parallel-transport or Wilson-staple kernels into every layer.
+While mathematically exact and broadly applicable to general gauge-covariant operators, custom per-layer group kernels cannot run unmodified FlashAttention and dense Vision Transformer GEMMs out of the box.
+
+A related systems constraint appears in camera-conditioned view synthesis, where World Labs' \textsc{Atlas}~\cite{atlas2026} enforces exact global $\SE(3)$ camera-pose invariance inside attention via \textsc{RICE} (\textit{Rigid Invariant Camera Encoding}).
+There, $O(N)$ per-token ray-frame transforms are applied to a 20-channel slice of attention queries and keys so that inner products depend only on pairwise relative poses, letting fused FlashAttention run unmodified instead of $O(N^2)$ pairwise ray kernels.
+That in-attention factorization relies on flat Euclidean geometry and a single global rigid transformation.
+In four-dimensional lattice QCD, however, site-dependent local $\SU(3)$ transformations and non-Abelian curvature ($F_{\mu\nu} \neq 0$) prevent any path-independent global query-key factorization across distant blocks.
+Keeping only the shared systems principle of placing $O(N)$ per-token frame operations outside the fused attention kernel (whence the shorthand \textsc{Gauge-RICE}), we isolate local $\SU(3)$ covariance strictly at the $4^4$-block input and output boundary via local maximal-tree parallel transport, run an unmodified deterministic 4D Transformer purely on gauge-invariant coarse-block scalars, and leave all exact inter-block color transport to the analytic Galerkin coarse operator $\Dc = P^\dagger D[U] P$.
+
+\subsection{\textsc{Gauge-RICE}: $O(N)$ Parallel-Transport Local-Frame Tokenization}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_gauge_rice_mechanism.pdf}
+\caption{\textsc{Gauge-RICE} spanning-tree parallel transport on a $4^4$ multigrid block (shown in a 2D $xy$ slice). (a) Raw lattice sites inside block $b$ carry independent local $\SU(3)$ color bases $\Omega(x)$ (colored triads), so naive patch averaging mixes incompatible frames. (b) Walking every site back to anchor corner $x_0(b)$ along the deterministic lexicographic spanning tree ($x \to y \to z \to t$) via \texttt{Polar-APE6} Wilson lines $V_x \in \SU(3)$ aligns all $256$ local color bases to $x_0(b)$ at one $3\times 3$ multiply per site ($O(N)$), while non-tree links (dotted) retain residual intra-block curvature.}
+\label{fig:gauge_rice}
+\end{figure}
+
+\textsc{Gauge-RICE} enforces exact two-grid local $\SU(3)$ gauge equivariance strictly at the $O(N)$ $4^4$-block tokenizer and de-tokenizer boundary via local maximal-tree parallel transport.
+Rather than choosing an arbitrary Vision Transformer patch size, we identify the Transformer's token grid directly with the adaptive multigrid coarse lattice $\Lambda_c$. Each $4^4$ aggregation block $b \in \Lambda_c$ becomes a single input token $z_b$, and the network outputs the prolongator columns supported on that block (Fig.~\ref{fig:gauge_rice}).
+The boundary construction proceeds in four steps:
+
+\smallskip
+\noindent\textit{Step 1: Gauge-covariant UV filtering (\texttt{Polar-APE6}).} Starting from raw links $U_\mu(x)$, we apply $n = 6$ steps of four-dimensional isotropic APE smearing~\cite{albanese1987} ($\alpha = 0.55$, replacing the original 3D spatial staples and max-trace projection with 4D staples $S_\mu(x)$ via $U_\mu^{(k+1)} = \mathcal{P}_{\mathrm{polar}}[(1-\alpha) U_\mu^{(k)} + \frac{\alpha}{6} S_\mu^{(k)}]$ and bi-unitarily covariant polar projection onto $\SU(3)$ evaluated via $10$-step Newton-Schulz iteration and $\det^{-1/3}$ phase normalization), producing smoothed covariant links $U_\mu^{(6)}(x)$ that satisfy Eq.~\eqref{eq:gauge_transform}.
+
+\smallskip
+\noindent\textit{Step 2: Block spanning-tree local color frames $V_x \in \SU(3)$.} Inside each $4^4$ coarse block $b \in \Lambda_c$ with anchor corner $x_0(b) = (t_0, z_0, y_0, x_0)$, we define a deterministic loop-free spanning tree (local maximal-tree gauge fixing) by walking each fine site $x = x_0(b) + (\Delta t, \Delta z, \Delta y, \Delta x)$ back to $x_0(b)$ in lexicographic coordinate order (first along $x$, then $y$, then $z$, then $t$). Growing the tree outward in four sweeps ($t \to z \to y \to x$) computes all $255$ parallel-transport matrices $V_x \in \SU(3)$ as ordered products of \texttt{Polar-APE6} links using exactly one $3\times 3$ matrix multiply per site ($O(N)$ total). We construct $V_x$ from \texttt{Polar-APE6} links rather than raw links to damp short-distance UV fluctuations in the spanning-tree parallel transport, while still transporting the unsmeared links and raw plaquettes into the anchor frame in Step~3 so intra-block gauge curvature is preserved (the resulting path dependence is quantified in Sec.~\ref{sec:results}). Because the lexicographic coordinate ordering distinguishes axis directions inside each $4^4$ block, this spanning-tree choice breaks intra-block hypercubic $H(4)$ symmetry. Because the resulting prolongator serves strictly as an inner preconditioner wrapped by exact \texttt{FP64} outer defect correction, this introduces zero physical bias in converged forces or propagators (affecting only preconditioner iteration efficiency). Under Eq.~\eqref{eq:gauge_transform}, $V_x$ transforms as a two-point Wilson line:
+\begin{equation}
+V_x \mapsto \Omega\bigl(x_0(b)\bigr)\, V_x\, \Omega^\dagger(x).
+\label{eq:vx_transform}
+\end{equation}
+
+\smallskip
+\noindent\textit{Step 3: Anchor-frame transport and gauge-invariant patch tokenization.} Each of the $256$ fine sites $x \in b$ (with intra-block coordinates $\Delta_\mu \in \{0,1,2,3\}$) carries four outgoing raw links $U_\mu(x)$ ($\mu = 0,1,2,3$). To supply both raw and smoothed local connections together with local gauge curvature, we transport $14$ local $\SU(3)$ matrices per site ($256 \times 14$ across block $b$) into the anchor color frame at $x_0(b)$: the four raw links, four \texttt{Polar-APE6} links, and six raw elementary plaquettes $P_{\mu\nu}(x)$ ($\mu < \nu$),
+\begin{align}
+\widetilde{U}_\mu(x) &=
+\begin{cases}
+V_x\, U_\mu(x)\, V_{x+\hat\mu}^\dagger, & \Delta_\mu < 3, \\
+V_x\, U_\mu^\dagger(x-\hat\mu)\, V_{x-\hat\mu}^\dagger, & \Delta_\mu = 3,
+\end{cases}
+\label{eq:transported_link}\\
+\widetilde{P}_{\mu\nu}(x) &= V_x\, P_{\mu\nu}(x)\, V_x^\dagger,
+\label{eq:transported_plaq}
+\end{align}
+with the same interior-link rule applied to $U_\mu^{(6)}(x)$ to form $\widetilde{U}_\mu^{(6)}(x)$. Using the backward interior link at $\Delta_\mu = 3$ keeps both link endpoints inside block $b$, whereas a closed plaquette $P_{\mu\nu}(x)$ at a block face steps one site into the adjacent block (wrapping periodically at the global $L^4$ boundary) and closes back at $x$. Every transported matrix $M_a(x) \in \{\widetilde{U}_\mu, \widetilde{U}_\mu^{(6)}, \widetilde{P}_{\mu\nu}\}$ ($a = 1,\dots,14$) therefore cancels $\Omega(x)$ and $\Omega(x\pm\hat\mu)$ identically and transforms purely in the adjoint representation at the block anchor:
+\begin{equation}
+M_a(x) \mapsto \Omega\bigl(x_0(b)\bigr)\, M_a(x)\, \Omega^\dagger\bigl(x_0(b)\bigr).
+\label{eq:ma_transform}
+\end{equation}
+This $14$-matrix set is a chosen local feature basis rather than a unique requirement, since any collection of anchor-adjoint links or closed loops preserves the same exact equivariance. These $14$ matrices per site do not enter the Transformer directly, instead bypassing the backbone to serve as the per-site matrix basis in Step~4. To form the Transformer's input token for block $b$, we extract three color-singlet invariants ($\|M_a\|_F$, $\frac{1}{3}\mathrm{Re}\,\Tr M_a$, and $\frac{1}{3}\mathrm{Im}\,\Tr M_a$) from each $M_a(x)$, giving $m(x) \in \mathbb{R}^{42}$, alongside $s(x) \in \mathbb{R}^{28}$ containing the real and imaginary traces $\frac{1}{3}\Tr P_{\mu\nu}(x)$ and $\frac{1}{3}\Tr P_{\mu\nu}^{(6)}(x)$ ($24$ channels) plus four scalar $(\kappa, L)$ metadata channels ($70$ real invariants per fine site). Pooling over all $256$ fine sites of block $b$ computes componentwise block means, standard deviations, and four-dimensional linear dipole moments,
+\begin{align}
+\bar{f}_b &= \tfrac{1}{256}\!\sum_{x\in b} f(x), \quad
+\sigma_{f,b}^2 = \tfrac{1}{256}\!\sum_{x\in b}\bigl(f(x) - \bar{f}_b\bigr)^2, \label{eq:pool_moments}\\
+d_{b,\mu} &= \tfrac{1}{256}\!\sum_{x\in b} \xi_\mu(x)\, s(x), \quad
+\xi_\mu(x) = \tfrac{2}{3}\Delta_\mu - 1, \label{eq:pool_dipole}
+\end{align}
+for $f \in \{s, m\}$ and $\mu \in \{0,1,2,3\}$, concatenated into a single $252$-component real feature vector per $4^4$ block ($28+28+112+42+42 = 252$):
+\begin{equation}
+z_b = \bigl[\,\bar{s}_b,\; \sigma_{s,b},\; \{d_{b,\mu}\}_{\mu=0}^3,\; \bar{m}_b,\; \sigma_{m,b}\,\bigr] \in \mathbb{R}^{252}.
+\label{eq:zb_token}
+\end{equation}
+The means and standard deviations summarize average local action and intra-block roughness, while the centered coordinates $\xi_\mu(x) \in \{-1, -\tfrac{1}{3}, +\tfrac{1}{3}, +1\}$ ($\sum_{\Delta_\mu=0}^{3}\xi_\mu = 0$) make the dipoles $d_{b,\mu}$ orthogonal to $\bar{s}_b$ and bounded to $O(1)$ scale, preserving directional gradients across the $4^4$ block (such as curvature concentrated near one block face) that mean and variance pooling alone would discard. By cyclic invariance of the trace and unitary invariance of the Frobenius norm, $\Omega(x_0(b))$ cancels in every entry of $m(x)$ [Eq.~\eqref{eq:ma_transform}] and $\Omega(x)$ cancels in every plaquette trace of $s(x)$ (while the $(\kappa, L)$ channels are independent of $U$), so $s[U^\Omega](x) = s[U](x)$ and $m[U^\Omega](x) = m[U](x)$ at every fine site $x$. Because Eqs.~\eqref{eq:pool_moments}--\eqref{eq:pool_dipole} pool these site invariants using only gauge-independent spatial weights, the resulting block token satisfies $z_b[U^\Omega] = z_b[U]$ identically under arbitrary site-local $\SU(3)$ gauge transformations. A two-layer \texttt{SiLU} MLP ($252 \to d_{\mathrm{model}} \to d_{\mathrm{model}}$) embeds the $N = L_b^4$ block tokens into the Transformer's hidden width $d_{\mathrm{model}} = 384$ on the coarse grid $\Lambda_c = \mathbb{Z}_{L_b}^4$.
+
+\smallskip
+\noindent\textit{Step 4: Anchor-adjoint synthesis, covariant de-tokenization, and block orthonormalization.} For each chirality sector $\chi \in \{+,-\}$, fine spin index $s \in \{0,1\}$, and coarse mode $m \in \{0,\dots,M_{\mathrm{modes}}-1\}$ ($M_{\mathrm{modes}}=2$, giving $6+6$ chiral columns per block), the learned FiLM fine-site decoder (Sec.~\ref{sec:arch_backbone}) maps the Transformer's block context $h_b$ and per-site invariants $(s(x), m(x))$ to gauge-invariant complex scalar coefficients $c_{0,s,m}^{(\chi)}(x)$ and $\{c_{a,s,m}^{(\chi)}(x)\}_{a=1}^{14}$ (with $c_0$ initialized around a smooth residual envelope matching the zero-weight \texttt{Polar-APE6} tree), synthesizing a $3\times 3$ anchor-frame color matrix
+\begin{equation}
+\bigl(W_x^{(\chi)}\bigr)_{s,m} = c_{0,s,m}^{(\chi)}(x)\, I_3 + \sum_{a=1}^{14} c_{a,s,m}^{(\chi)}(x)\, M_a(x).
+\label{eq:wx_synth}
+\end{equation}
+Each site is then transported back to its local color frame via
+\begin{equation}
+\bigl(\widetilde{P}_x^{(\chi)}\bigr)_{s,m} = V_x^\dagger\, \bigl(W_x^{(\chi)}\bigr)_{s,m},
+\label{eq:detokenize}
+\end{equation}
+followed by symmetric (L\"owdin) polar block-orthonormalization independently within each chiral sector,
+\begin{equation}
+P_x^{(\chi)} = \widetilde{P}_x^{(\chi)}\bigl(G_b^{(\chi)}\bigr)^{-1/2}, \quad
+G_b^{(\chi)} = \sum_{x\in b} \widetilde{P}_x^{(\chi)\dagger}\widetilde{P}_x^{(\chi)},
+\label{eq:polar_ortho}
+\end{equation}
+where the inverse square root of the regularized $6\times 6$ block Gram matrix ($G_b^{(\chi)} + 10^{-5} I_6$) is evaluated via $12$-step coupled Newton-Schulz iteration ($Y_0 = G_b^{(\chi)} / \Tr G_b^{(\chi)}$, $Z_0 = I_6$, $T_k = \frac{1}{2}(3I_6 - Z_k Y_k)$, $Y_{k+1} = Y_k T_k$, $Z_{k+1} = T_k Z_k$, giving $(G_b^{(\chi)})^{-1/2} \approx Z_{12}\,(\Tr G_b^{(\chi)})^{-1/2}$). Because this iteration uses only batched $6\times 6$ matrix multiplications in \texttt{FP32} (without eigendecomposition or host synchronization), it is fast on GPU and smoothly differentiable for end-to-end backpropagation through the orthonormalization step during training, while guaranteeing $P^\dagger P = I$ and $\gamma_5 P = P \gamma_{5,c}$.
+
+\smallskip
+To verify exact local $\SU(3)$ gauge equivariance, observe that the Transformer backbone and FiLM decoder act solely on the strictly gauge-invariant features $\{z_b, s(x), m(x)\}$ and fixed intra-block coordinates $\xi(x)$, so all scalar coefficients $c_{0,s,m}^{(\chi)}(x)$ and $c_{a,s,m}^{(\chi)}(x)$ are strictly invariant under an arbitrary site-local gauge transformation $U \mapsto U^\Omega$, regardless of the layers inside the backbone.
+Combining Eq.~\eqref{eq:ma_transform} with Eq.~\eqref{eq:wx_synth} therefore implies that each $3\times 3$ color block of $W_x^{(\chi)}$ transforms covariantly in the adjoint representation at the block anchor,
+\begin{equation}
+\bigl(W_x^{(\chi)}[U^\Omega]\bigr)_{s,m} = \Omega(x_0)\, \bigl(W_x^{(\chi)}[U]\bigr)_{s,m}\, \Omega^\dagger(x_0),
+\label{eq:wx_transform}
+\end{equation}
+with $x_0 \equiv x_0(b)$, or in $6\times 6$ block notation $W_x^{(\chi)}[U^\Omega] = (I_2 \otimes \Omega(x_0))\, W_x^{(\chi)}[U]\, \Omega_b^\dagger$, where $\Omega_b = I_{M_{\mathrm{modes}}} \otimes \Omega(x_0)$ is a block-constant unitary matrix on the coarse columns of block $b$.
+Substituting Eqs.~\eqref{eq:vx_transform} and~\eqref{eq:wx_transform} into Eq.~\eqref{eq:detokenize} cancels the interior anchor factor $\Omega^\dagger(x_0)\, \Omega(x_0) = I_3$ between $V_x^\dagger$ and $W_x^{(\chi)}$, leaving $\Omega_b^\dagger$ strictly on the right (the coarse-column index):
+\begin{equation}
+\widetilde{P}_x^{(\chi)}[U^\Omega] = \bigl(I_2 \otimes \Omega(x)\bigr)\, \widetilde{P}_x^{(\chi)}[U]\, \Omega_b^\dagger.
+\label{eq:equiv_raw}
+\end{equation}
+Equation~\eqref{eq:equiv_raw} shows that $\widetilde{P}$ is strictly gauge-equivariant as a two-grid operator, transforming covariantly under the fine-grid rotation $\Omega(x)$ on the left and under the coarse-grid anchor rotation $\Omega^\dagger(x_0)$ on the right, analogous to a parallel transporter carrying color from coarse block $b$ to fine site $x$.
+
+Inside the block Gram matrix $G_b^{(\chi)}$ of Eq.~\eqref{eq:polar_ortho}, the fine-site factor $(I_2 \otimes \Omega^\dagger(x))(I_2 \otimes \Omega(x)) = I_6$ cancels at every site, yielding $G_b^{(\chi)}[U^\Omega] = \Omega_b\, G_b^{(\chi)}[U]\, \Omega_b^\dagger$.
+Because the regularization $G_b^{(\chi)} + 10^{-5} I_6$, the trace normalization $\Tr G_b^{(\chi)}$, and every step of the coupled Newton-Schulz polynomial iteration commute with unitary conjugation $\Omega_b (\cdot) \Omega_b^\dagger$, the $12$-step inverse square root satisfies $(G_b^{(\chi)}[U^\Omega])^{-1/2} = \Omega_b (G_b^{(\chi)}[U])^{-1/2} \Omega_b^\dagger$ identically (even at finite iteration count).
+Multiplying Eq.~\eqref{eq:equiv_raw} on the right by $(G_b^{(\chi)}[U^\Omega])^{-1/2}$ cancels the inner $\Omega_b^\dagger \Omega_b = I_6$, so the orthonormalized prolongator inherits the exact same two-grid equivariance, $P[U^\Omega] = \Omega\, P[U]\, \Omega_c^\dagger$, where $\Omega_c = \bigoplus_{b\in\Lambda_c} (I_{2 M_{\mathrm{modes}}} \otimes \Omega(x_0(b)))$.
+Consequently, $\Omega_c$ cancels identically in the orthogonal projector onto $\mathrm{span}(P)$,
+\begin{equation}
+P[U^\Omega]\, P^\dagger[U^\Omega] = \Omega\, P[U]\, P^\dagger[U]\, \Omega^\dagger,
+\label{eq:equiv_proj}
+\end{equation}
+transforms the Galerkin coarse operator by a block-diagonal unitary similarity transformation $\Dc[U^\Omega] = \Omega_c\, \Dc[U]\, \Omega_c^\dagger$ (leaving its entire spectrum strictly gauge-invariant), and renders the coarse-grid correction $P \Dc^{-1} P^\dagger$ strictly covariant on the fine grid at $O(N)$ boundary cost (numerical verification to machine precision and boundary timing are reported in Sec.~\ref{sec:results}).
+Thus all four structural constraints of the chirality-split prolongator ($4^4$ block-diagonal support, $\gamma_5 P = P \gamma_{5,c}$, block-column orthonormality $P^\dagger P = I$, and two-grid local $\SU(3)$ equivariance) hold by construction for any network weights $\theta$, leaving training [Eq.~\eqref{eq:ir_loss}] solely to align $\mathrm{span}(P)$ with the near-null subspace of $D[U]$.
+
+Lehner and Wettig~\cite{lehner2024} introduced a related $4^4$-block anchor-corner parallel-transport pooling layer built from multi-level stout-smeared ordered and interleaved paths, per-configuration gauge-invariant spin weights, and Galerkin coarsening, noting as future work that predicting those weights directly from $U$ with a gauge-invariant network could reduce multigrid setup cost.
+Here we train an amortized network directly from $U$ without labeled inverse solves, expand the intra-block parameterization from spin-only weights to the $14$-matrix anchor-adjoint color basis $M_a(x)$ built from a single \texttt{Polar-APE6} spanning tree, enforce exact chirality-split orthonormality ($P^\dagger P = I$), and deploy the resulting prolongators zero-shot inside \texttt{QUDA} on $48^4$ and $64^4$ lattices.
+
+This boundary-canonicalization design contrasts with existing per-layer gauge-equivariant lattice architectures~\cite{favoni2022,abbott2022,lehner2024,pfahler2026,nagai2025cask}, which compose custom group-covariant layers $L_d \circ \cdots \circ L_1$ that propagate gauge-covariant (colored) features via parallel-transport or Wilson-staple operations at every depth.
+That per-layer machinery is structurally required when a neural network acts directly on fine-grid colored spinors across long distances (for example, matrix-free neural preconditioners $M_\theta[U]r$ applied on every Krylov iteration~\cite{lehner2024,pfahler2026}, 2D pseudofermion normalizing flows~\cite{abbott2022}, or general multi-hop Wilson-loop observables~\cite{favoni2022}).
+By contrast, boundary canonicalization exchanges only gauge-invariant scalar messages between $4^4$ blocks inside the Transformer backbone and restricts intra-block color synthesis [Eq.~\eqref{eq:wx_synth}] to a scalar-weighted linear combination of $I_3$ and the $14$ local matrices $M_a(x)$.
+For adaptive multigrid prolongator setup, this restriction matches the underlying linear algebra. Babich's prolongator $P$ is strictly block-diagonal (each column is supported inside a single $4^4$ block $b$), while all exact inter-block color transport is computed analytically by the Galerkin coarse operator $\Dc = P^\dagger D[U] P$. Inside each block, our $V_x$ and $M_a(x)$ basis already incorporates multi-hop \texttt{Polar-APE6} staples and local curvature.
+We therefore trade the general inter-block colored expressivity of per-layer equivariant networks for $O(N)$ boundary cost and unmodified FlashAttention and dense cuBLAS Tensor-Core GEMMs operating on scalar gauge-invariant context (local plaquette action, imaginary plaquette traces, and their intra-block spatial gradients, summarized in Table~\ref{tab:equiv_tradeoff}).
+We do not benchmark per-layer equivariant architectures directly on prolongator setup in this work. Instead, Sec.~\ref{sec:results} evaluates empirically whether this boundary-canonicalized intra-block basis suffices for near-chiral multigrid deflation against \texttt{QUDA} baselines and a parameter-matched stock ViT ablation.
+
+\begin{table*}[t]
+\centering
+\caption{Complementary architectural trade-off between per-layer gauge-equivariant networks and boundary local-frame canonicalization (\textsc{Gauge-RICE}).}
+\label{tab:equiv_tradeoff}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Design & Equivariant Form & Inter-Block Color Transport & GPU Primitives & Natural Scope \\
+\midrule
+Per-layer equivariant~\cite{favoni2022,abbott2022,lehner2024,pfahler2026,nagai2025cask} & $L_d \circ \cdots \circ L_1$ & Parallel transport in every layer & Custom transport / staple & Direct spinor ops, flows, loops \\
+Boundary frame (\textsc{Gauge-RICE}) & $V^\dagger \bigl(c_0 I_3 + \sum_{a=1}^{14} c_a M_a\bigr)$ & Exact analytic $\Dc = P^\dagger D P$ & Stock FlashAttn + GEMM & Block-diagonal MG setup $P[U]$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\subsection{4D Toroidal Physical-Scale Non-Aliasing RoPE}
+
+To support zero-shot transfer across lattice sizes ($L = 16, 32, 48, 64$) on a periodic four-dimensional coarse torus $\Lambda_c = \mathbb{Z}_{L_b}^4$ ($L_b = L/4$), we use a periodic rotary position embedding (RoPE) calibrated in physical coarse-lattice units rather than normalized grid coordinates $[0, 1]$, adapting the physical-coordinate multi-axis RoPE formulation of~\cite{gajula2026,lasscock2026image} to periodic spacetime tori.
+In normalized-coordinate RoPE, changing $L_b$ rescales the physical wavelength associated with each frequency channel. Similarly, rounding periodic frequencies onto integer modes up to $k = L_b / 2$ aliases onto the checkerboard Nyquist mode ($\theta = \pi x_\mu$) on small training crops ($L_b = 4$).
+
+For head half-dimension $d_h/2 = 24$ ($8$ heads, $d_{\mathrm{model}} = 384$) and channel index $j \in \{0,\dots,d_h/2-1\}$, we assign each channel an integer toroidal wavenumber $k_{\mathrm{int}}(j)$ and rotation angle $\theta_j(x_\mu) = \frac{2\pi k_{\mathrm{int}}(j)}{L_b}\, x_\mu$ along each axis $\mu \in \{0,1,2,3\}$ via
+\begin{align}
+\omega_{\mathrm{base}}(j) &= \tfrac{\pi}{8}\exp\!\bigl[\tfrac{j}{d_h/2 - 1}\ln 6\bigr] \in \bigl[\tfrac{\pi}{8},\, \tfrac{3\pi}{4}\bigr], \label{eq:rope_band}\\
+s(\kappa) &= \mathrm{clip}\!\bigl(1 + 0.15\ln\tfrac{\kappa_c^{\mathrm{val}} - \kappa}{\kappa_c^{\mathrm{val}} - 0.1595},\, 0.70,\, 1.15\bigr), \label{eq:rope_kappa}\\
+k_{\mathrm{int}}(j) &= \min\!\bigl(\lfloor \tfrac{L_b}{2\pi} s(\kappa)\omega_{\mathrm{base}}(j) + 10^{-4}\rfloor,\lfloor\tfrac{L_b - 1}{2}\rfloor\bigr), \label{eq:rope_quant}
+\end{align}
+with $\kappa_c^{\mathrm{val}} = 0.16035$ (evaluated with $\kappa_{\mathrm{c}}^{\mathrm{val}} - \kappa$ floored at $10^{-4}$).
+This calibration has three features:
+(i) the base band spans wavelengths from $16$ coarse blocks ($64$ fine sites) down to strictly below Nyquist ($3\pi/4 < \pi$), and the upper clamp $\lfloor(L_b - 1)/2\rfloor$ excludes the checkerboard Nyquist mode $k = L_b / 2$ for every even $L_b$;
+(ii) $s(\kappa)$ applies a bounded logarithmic frequency shift anchored at $\kappa_c^{\mathrm{val}} = 0.16035$ so that active wavelengths lengthen monotonically as the valence quark mass decreases; and
+(iii) flooring without clamping $k_{\mathrm{int}} = 0$ upward maps unresolved long wavelengths ($s(\kappa)\omega_{\mathrm{base}} < 2\pi / L_b$) to zero-angle identity rotations (content-only attention) on $16^4$--$32^4$ training volumes, while activating those channels at their physical coarse-lattice wavelengths when evaluated zero-shot on $48^4$ and $64^4$ lattices (ablated against no-RoPE and legacy periodic-RoPE variants in Sec.~\ref{sec:results}).
+
+\subsection{Isotropic 4D Axial ViT Backbone and FiLM Fine-Site Decoder}
+\label{sec:arch_backbone}
+
+Our primary architecture ($19.55\,\mathrm{M}$ parameters) is an isotropic 4D axial ViT, a flat-resolution Transformer operating on the single coarse token grid $X \in \mathbb{R}^{L_b \times L_b \times L_b \times L_b \times d_{\mathrm{model}}}$ ($d_{\mathrm{model}} = 384$, $8$ layers, $8$ heads, $d_h = 48$, $d_{\mathrm{ff}} = 1{,}056$), with no hierarchical U-Net downsampling or upsampling pyramid.
+Flat-resolution (isotropic) Vision Transformers have been adopted for physical foundation models such as subsurface geophysics~\cite{gajula2026,lasscock2026image}, while factorized multidimensional attention has been used in axial Transformers~\cite{ho2019axial} and PDE operator learning (\textsc{FactFormer}~\cite{li2023factformer}).
+
+Because all four Euclidean spacetime axes of $\mathbb{Z}_{L_b}^4$ are symmetric and periodic, we use symmetric periodic operations without causal sequence masking.
+Each of the eight isotropic Transformer blocks applies three sublayers in sequence:
+
+\smallskip
+\noindent\textit{1. Nine-point periodic local stencil (\texttt{Periodic4DConv}).} With $\hat{X} = \mathrm{RMSNorm}(X)$ and symmetric nearest-neighbor averages $\bar{X}_\pm(b) = \frac{1}{4}\sum_{\mu=0}^{3} \hat{X}(b \pm \hat\mu)$ on $\mathbb{Z}_{L_b}^4$,
+\begin{equation}
+X' = X + W_{\mathrm{out}}\,\mathrm{SiLU}\!\bigl(W_0 \hat{X} + W_+ \bar{X}_+ + W_- \bar{X}_-\bigr),
+\label{eq:conv4d}
+\end{equation}
+coupling adjacent $4^4$ blocks across all eight faces while preserving axis-permutation symmetry.
+
+\smallskip
+\noindent\textit{2. Parallel 4D axial attention.} With $\hat{X}' = \mathrm{RMSNorm}(X')$, we run fused 1D scaled dot-product attention (FlashAttention~\cite{dao2022flash}) with QK-\texttt{RMSNorm} and toroidal RoPE [Eq.~\eqref{eq:rope_quant}] in parallel along each spacetime axis $\mu \in \{0,1,2,3\}$ ($L_b^3$ lines of length $L_b$) and average the four directional outputs symmetrically:
+\begin{equation}
+X'' = X' + W_O \!\left(\frac{1}{4}\sum_{\mu=0}^{3} \mathrm{Attn}_\mu(\hat{X}')\right).
+\label{eq:axial_attn}
+\end{equation}
+Unlike sequential axis factorizations~\cite{ho2019axial} or pooled mode-product projections~\cite{li2023factformer}, parallel symmetric averaging in Eq.~\eqref{eq:axial_attn} preserves exact four-dimensional hypercubic axis-permutation symmetry across all four Euclidean directions.
+Although each attention sublayer couples only tokens along a single coordinate line, composing four axial layers yields a full four-dimensional receptive field connecting any pair of blocks $(t,z,y,x)$ and $(t',z',y',x')$ on $\Lambda_c$ (twice over across our $8$-layer depth), reducing attention complexity from $O(N^2)$ to $O(N L_b)$ ($N = L_b^4$) and avoiding a $10\times$ quadratic blow-up from $48^4$ ($N = 20{,}736$) to $64^4$ ($N = 65{,}536$).
+
+\smallskip
+\noindent\textit{3. SwiGLU feed-forward network.} With $\hat{X}'' = \mathrm{RMSNorm}(X'')$,
+\begin{equation}
+X_{\mathrm{out}} = X'' + W_{\mathrm{ff,out}}\!\Bigl(\mathrm{SiLU}\bigl(W_{\mathrm{ff},1}\hat{X}''\bigr) \odot W_{\mathrm{ff},2}\hat{X}''\Bigr).
+\label{eq:swiglu}
+\end{equation}
+A final \texttt{RMSNorm} after the eighth block yields the coarse context vector $h_b \in \mathbb{R}^{384}$ for each $4^4$ block $b \in \Lambda_c$.
+
+To recover fine-site detail inside each block without running attention at $256\times$ higher resolution, a FiLM fine-site unpatchify decoder~\cite{perez2018film} maps $h_b$ to per-block scale and shift vectors ($d_{\mathrm{fine}} = 32$),
+\begin{equation}
+(\tilde{\gamma}_b, \beta_b) = W_{\mathrm{film}}\, h_b, \qquad \gamma_b = 1 + 0.5\tanh(\tilde{\gamma}_b),
+\label{eq:film_params}
+\end{equation}
+and modulates the $85$-dimensional site feature vector $u(x) = \bigl[s(x),\, m(x),\, \phi_{15}(\xi(x))\bigr] \in \mathbb{R}^{85}$, where $\phi_{15}(\xi(x)) = \bigl[1,\, \{\xi_\mu\},\, \{\xi_\mu^2 - 0.555\},\, \{\xi_\mu\xi_\nu\}_{\mu<\nu}\bigr] \in \mathbb{R}^{15}$ is a fixed centered intra-block polynomial basis:
+\begin{equation}
+h_f(x) = \mathrm{SiLU}\!\Bigl(\gamma_b \odot \mathrm{SiLU}\bigl(W_{\mathrm{site}}\, u(x) + b_{\mathrm{site}}\bigr) + \beta_b\Bigr).
+\label{eq:film_site}
+\end{equation}
+A linear head maps $h_f(x) \in \mathbb{R}^{32}$ to the complex scalar weights $c_{a,s,m}^{(\chi)}(x)$ ($a = 1,\dots,14$) and the site-level term of $c_{0,s,m}^{(\chi)}(x)$ in Eq.~\eqref{eq:wx_synth}, while a coarse spatial head projects $h_b$ onto $\phi_{15}(\xi(x))$ and adds the smooth residual envelope to $c_{0,s,m}^{(\chi)}(x)$.
+The physics-gated optimization ledger that guided these architectural choices, including both positive gains and negative diagnostic results, is detailed in Appendix~\ref{app:autoresearch}.
+
+% ==============================================================================
+\section{Reference Compute Architecture, QUDA Baseline, and Mixed-Precision Co-Design}
+\label{sec:blackwell}
+% ==============================================================================
+
+\subsection{Blackwell GB10 Reference Architecture and Datacenter Commonality}
+
+All training, solver benchmarks, live HMC runs, and spectroscopy measurements were performed on a single unified-memory NVIDIA DGX Spark workstation powered by the NVIDIA GB10 Grace-Blackwell superchip (GPU compute capability \texttt{sm\_121} / $12.1$, $20$-core ARMv9 CPU with Cortex-X925 and Cortex-A725 cores, $128\,\mathrm{GB}$ coherent unified \texttt{LPDDR5X} memory, CUDA $13.0$, driver $580.95.05$).
+
+Both \texttt{GB10} (\texttt{sm\_121}) and datacenter Blackwell systems (\texttt{B200} and \texttt{GB200 NVL72}, \texttt{sm\_100}) incorporate fifth-generation Tensor Cores with native ultra-low-precision numerical formats (\texttt{BF16}, \texttt{FP16}, \texttt{FP8} E4M3, and 4-bit \texttt{NVFP4} E2M1)~\cite{nvidia_blackwell2024,nvidia_gb10_2025,nvidia_nvfp4_2025} (see Appendix~\ref{app:blackwell} for roofline details).
+At the same time, GB10 operates under tighter memory bandwidth ($273\,\mathrm{GB/s}$ \texttt{LPDDR5X} vs.\ $7.7$--$8\,\mathrm{TB/s}$ \texttt{HBM3e}) and shared host+device memory ($128\,\mathrm{GB}$ unified vs.\ $180$--$186\,\mathrm{GB}$ dedicated \texttt{HBM3e} per B200/GB200 GPU).
+Because GB10 is more tightly constrained in both bandwidth and memory capacity than datacenter Blackwell nodes, mixed-precision compression and peak-memory reductions that fit $64^4$ HMC on a single GB10 directly address the per-GPU memory and bandwidth limits of larger Blackwell systems, while multi-GPU communication remains outside the scope of this single-GPU study.
+Throughout this section and Sec.~\ref{sec:results}, experiment identifiers (\texttt{EXP01}--\texttt{EXP22}) refer to the individual ablation, architecture, and systems runs documented in Appendix~\ref{app:autoresearch} (Table~\ref{tab:autoresearch_ledger}).
+
+\subsection{\texttt{QUDA} as Starting Point and Surgical Integration Boundary}
+
+To maintain exact baseline comparisons and preserve verified lattice physics, we integrate our preconditioning module directly into our C++/CUDA HMC and hadron spectroscopy drivers built atop \texttt{QUDA}, as illustrated in Fig.~\ref{fig:arch}(a).
+
+All reference Dirac solvers (\texttt{QUDA EO-CG} in \texttt{FP64}, \texttt{FP32}, and \texttt{FP16} with \texttt{RECONSTRUCT\_12} and $\delta_{\mathrm{rel}} = 0.1$, \texttt{QUDA} BiCGStab, and classical 2-level $4^4$-blocked \texttt{QUDA-MG} with $n_{\mathrm{vec}} = 24$, spin block $2$, single-precision \texttt{BiCGStab} null-vector setup to $\mathrm{tol} = 5\times 10^{-6}$ using $1$ setup iteration and $1$ block orthonormalization, $4$ post-MR smoother steps, and \texttt{GCR}(10) outer / \texttt{GCR}(16) coarse solvers), all exact \texttt{FP64} gauge and pseudofermion forces, exact $\SU(3)$ link exponentiation and reunitarization, Sexton-Weingarten Omelyan integration, Metropolis Hamiltonian $H$ evaluation, and Wilson-flow and hadronic contraction measurements execute unmodified upstream \texttt{QUDA} ($1.1.0$, commit \texttt{c8e10c3cb}) CUDA kernels compiled for \texttt{sm\_121}, wrapped by our host-side C++ HMC and spectroscopy drivers.
+
+Our custom CUDA/C++ preconditioning module intercepts only the linear solve $(D^\dagger D)x = \phi$ (or direct $Dx = b$ for quark propagators), replacing \texttt{QUDA EO-CG} or \texttt{QUDA-MG} setup with our cuBLAS/CUDA Tensor-Core \textsc{Gauge-RICE} prolongator generator and our custom CUDA reduced-precision two-level Galerkin V-cycle before returning the converged \texttt{FP64} solution spinor to \texttt{QUDA}. On unified memory, we disable \texttt{QUDA}'s persistent device and pinned memory pools (\texttt{QUDA\_ENABLE\_DEVICE\_MEMORY\_POOL=0}, \texttt{QUDA\_ENABLE\_PINNED\_MEMORY\_POOL=0}) so memory is reclaimed between HMC phases.
+
+\subsection{Mapping Both Halves of Blackwell Silicon with Exact \texttt{FP64} Defect Correction}
+
+Our solver maps each phase of the calculation to the Blackwell subsystem matched to its arithmetic intensity (Fig.~\ref{fig:roofline}).
+
+\smallskip
+\noindent\textit{1. Reduced-precision Tensor Cores for MG setup.} Our cuBLAS/CUDA inference path executes all dense Transformer projections in \texttt{BF16} with \texttt{FP32} accumulation (\texttt{CUDA\_R\_16BF}, \texttt{CUBLAS\_COMPUTE\_32F}) on fifth-generation Tensor Cores. Direct CUDA-event profiling on \texttt{GB10} measures $0.182\,\mathrm{TFLOP}$ of \texttt{BF16} GEMMs executing in $6.70\,\mathrm{ms}$ ($27.14\,\mathrm{TFLOP/s}$) on $32^4$, $0.920\,\mathrm{TFLOP}$ in $40.27\,\mathrm{ms}$ ($22.86\,\mathrm{TFLOP/s}$) on $48^4$, and $2.909\,\mathrm{TFLOP}$ in $129.15\,\mathrm{ms}$ ($22.52\,\mathrm{TFLOP/s}$) on $64^4$. Because the Transformer GEMMs finish in only $6.0\%$--$7.2\%$ of the neural forward pass ($111.9\,\mathrm{ms}$ on $32^4$, $574.2\,\mathrm{ms}$ on $48^4$, $1.79\,\mathrm{s}$ on $64^4$), full prolongator setup (including \texttt{Polar-APE6} feature extraction, $O(N)$ covariant de-tokenization, polar orthonormalization, and Galerkin $\Dc$ assembly) executes in $0.23$--$0.24\,\mathrm{s}$ on $32^4$, $1.51\,\mathrm{s}$ ($1.93$--$2.00\,\mathrm{s}$ in low-memory transient-allocation mode) on $48^4$ ($75\times$--$91\times$ faster than pinned \texttt{QUDA-MG} at $149.8$--$180.4\,\mathrm{s}$ on thermalized $48^4$), and $6.14$--$6.35\,\mathrm{s}$ on $64^4$.
+
+\smallskip
+\noindent\textit{2. Blackwell \texttt{FP8} and 4-bit \texttt{FP4} (\texttt{E2M1}) for the bandwidth-bound V-cycle.} Because $1$-RHS Wilson-Dirac Dslash has arithmetic intensity near $1\,\mathrm{FLOP/byte}$, V-cycle runtime is governed by off-chip memory traffic. Extending \texttt{QUDA}'s 16-bit and 8-bit fixed-point mixed-precision lineage~\cite{clark2010,clark2016,tu2021}, our custom CUDA V-cycle stores gauge links $U$ in native \texttt{FP8} (E4M3) or hardware 4-bit \texttt{FP4} (E2M1, fixed global scale $6.0$ for unitary links), the prolongator $P$ in \texttt{FP16} or 4-bit \texttt{E2M1} with per-$4^4$-block-column \texttt{FP32} scaling, and V-cycle spinors in \texttt{FP16}/\texttt{FP32} or block-quantized \texttt{INT8-Q}. This compresses the V-cycle working set by $3.2\times$ ($474 \to 149\,\mathrm{MB}$ on $32^4$; $7.59 \to 2.39\,\mathrm{GB}$, or $7.07 \to 2.22\,\mathrm{GiB}$, on $64^4$), directly reducing memory traffic across \texttt{LPDDR5X}.
+
+\smallskip
+\noindent\textit{3. Exact \texttt{FP64} outer defect correction.} The quark solution spinor $x$ is kept permanently in \texttt{FP64}. Each outer iterative-refinement cycle evaluates the exact \texttt{FP64} residual $r = \phi - (D^\dagger D)_{\mathrm{FP64}}\, x$ in \texttt{QUDA}, rescales it to unit norm $\hat{r} = r/\|r\|$, calls our low-precision MG solver sequentially on $D^\dagger y = \hat{r}$ and $D\,\delta\hat{x} = y$ (each reaching inner tolerance $\sim 10^{-4}$--$10^{-5}$ in $\sim 10$--$66$ MG-preconditioned Krylov steps), and accumulates $x \leftarrow x + \|r\|\,\delta\hat{x}$ in \texttt{FP64}. Because MG substantially compresses the effective condition number, each inner solve finishes before \texttt{FP8}/4-bit \texttt{FP4} quantization noise can stall Krylov orthogonality, reducing $\|r\|$ by three to four orders of magnitude per outer cycle. Two to three outer refinement cycles therefore reach $\|r\|/\|\phi\| \le 10^{-8}$ for intermediate molecular-dynamics force evaluations along the trajectory (preserving symplectic reversibility) and $\le 10^{-10}$ at the initial and final Metropolis endpoints, where the converged \texttt{FP64} spinor $x$ enters the exact \texttt{FP64} Hamiltonian
+\begin{equation}
+H = \frac{1}{2}\sum_{x,\mu} \Tr\bigl[\pi_\mu^2(x)\bigr] + S_{\mathrm{gauge}}[U] + \phi^\dagger x,
+\label{eq:hamiltonian}
+\end{equation}
+preserving exact detailed balance up to the outer \texttt{FP64} solver tolerance.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_blackwell_roofline_and_memory.pdf}
+\caption{(a) Blackwell \texttt{GB10} roofline ($273\,\mathrm{GB/s}$ unified \texttt{LPDDR5X} vs.\ $125\,\mathrm{TFLOP/s}$ dense \texttt{BF16} and $500\,\mathrm{TFLOP/s}$ dense \texttt{NVFP4}), contrasting the $\sim 1\,\mathrm{FLOP/byte}$ memory-bandwidth-bound $1$-RHS Wilson-Dirac stencil against our measured \textsc{Gauge-RICE} \texttt{BF16} Tensor-Core GEMMs ($22.5$--$27.1\,\mathrm{TFLOP/s}$ across $32^4$--$64^4$, finishing in $6.7$--$129\,\mathrm{ms}$). (b) Unified-memory peak footprint on $64^4$ ($V = 16.78\,\mathrm{M}$ sites), where classical \texttt{QUDA-MG} requires $\sim 195\,\mathrm{GiB}$ (volume-scaled from $48^4$, exceeding $128\,\mathrm{GB}$) whereas our unified-memory optimizations (zero iteration loss in \texttt{FP8+FP16}; Table~\ref{tab:memdiet}) reclaim $52.3\,\mathrm{GiB}$ and fit live $64^4$ near-critical ($\kappa = 0.1602$) Hasenbusch HMC at $\sim 96\,\mathrm{GiB}$ peak RAM inside $128\,\mathrm{GB}$ unified memory.}
+\label{fig:roofline}
+\end{figure*}
+
+\subsection{Unified-Memory Co-Design}
+
+At $64^4$ ($16.78\,\mathrm{M}$ sites), a single double-precision gauge configuration occupies $9.0\,\mathrm{GiB}$ ($4V \times 9$ complex \texttt{FP64} entries) and a single full-lattice \texttt{FP64} quark spinor occupies $3.0\,\mathrm{GiB}$.
+Holding the multigrid hierarchy alongside HMC force, momentum, and gauge-backup fields pushes classical \texttt{QUDA-MG} ($24$ fine null-space vectors) to $\sim 59$--$77\,\mathrm{GiB}$ on $48^4$ (its $61.5\,\mathrm{GiB}$ solver-memory delta alone scales by $(64/48)^4 = 3.16$ to $\sim 195\,\mathrm{GiB}$ on $64^4$), exceeding the $128\,\mathrm{GB}$ unified memory of a single GB10 workstation (Fig.~\ref{fig:roofline}(b)).
+Even with \textsc{Gauge-RICE}'s smaller $N_c = 12$ two-level hierarchy, naive integration across the \texttt{QUDA}/\textsc{Gauge-RICE} boundary had an unoptimized peak footprint of $148.3\,\mathrm{GiB}$ on $64^4$ because \texttt{FP32} feature tensors, persistent MG Krylov scratch, temporary \texttt{QUDA} gauge copies, and an in-RAM Metropolis backup gauge field coexisted at peak.
+
+Five buffer optimizations (\texttt{EXP20}, itemized in Appendix~\ref{app:impl}, Table~\ref{tab:memdiet}) reclaim $52.3\,\mathrm{GiB}$ on $64^4$ by storing \texttt{Polar-APE6} feature tensors in \texttt{FP16}, releasing MG solve scratch before \texttt{QUDA} force and drift kernels, scoping temporary \texttt{QUDA} gauge fields, streaming the Metropolis backup to disk, and trimming the Krylov workspace pool.
+These changes cut setup time by $18.4\%$ on $32^4$ and $10.9\%$ on $64^4$ with zero iteration penalty in \texttt{FP8+FP16} (though compound \texttt{FP16}-feature and 4-bit rounding raises single-pass $10^{-6}$ 4-bit iterations, as detailed in Appendix~\ref{app:impl}).
+Together, they bring peak $64^4$ live Hasenbusch HMC memory down from $148.3\,\mathrm{GiB}$ to $94$--$96\,\mathrm{GiB}$, and keep $48^4$ HMC near $32\,\mathrm{GiB}$ per chain so two independent $48^4$ Markov chains run concurrently inside $128\,\mathrm{GB}$ unified memory.
+
+% ==============================================================================
+\section{Controlled Domain-Shift Evaluation and Live 4D Dynamical Validation}
+\label{sec:results}
+% ==============================================================================
+
+\subsection{Exact Physics Verification Gates}
+
+Every solver configuration must first pass three exact physics verification gates summarized in Table~\ref{tab:gates}.
+Under arbitrary site-local Haar-random $\SU(3)$ gauge transformations $\Omega(x)$, \textsc{Gauge-RICE} preserves exact coarse-projector equivariance for $\Pi = P P^\dagger$ to $2.22\times 10^{-15}$ in \texttt{FP64} and $1.91\times 10^{-6}$ in \texttt{FP32} on $32^4$ ($5.68\times 10^{-7}$ on $8^4$), compared to $1.45$ when canonical-frame parallel transport is disabled on the same Stock ViT weights.
+The deployed C++/cuBLAS \texttt{BF16} path exhibits $3.56\times 10^{-3}$ 7-bit mantissa rounding, which introduces zero physics bias under exact \texttt{FP64} outer defect correction.
+Outer \texttt{FP64} defect correction matches unmodified upstream \texttt{QUDA} double-precision solutions to $\le 10^{-10}$ residual across all tested quark masses, with relative propagator parity of $6.29\times 10^{-10}$ on $32^4$ and $1.59\times 10^{-9}$--$2.39\times 10^{-9}$ on $48^4$.
+To quantify the spanning-tree path dependence noted in Sec.~\ref{sec:arch}, we compare the forward lexicographic tree $V_x^{(1)}$ ($x \to y \to z \to t$) against the reversed-order tree $V_x^{(2)}$ ($t \to z \to y \to x$) via the closed-loop holonomy overlap $\mathrm{ov}(x) = \frac{1}{3}\mathrm{Re}\,\mathrm{Tr}(V_x^{(1)} V_x^{(2)\dagger})$ on an equilibrium $32^4$ configuration at $\beta = 5.60$.
+Replacing raw links at $\langle P \rangle = 0.570$ with \texttt{Polar-APE6} links at $\langle P \rangle = 0.988$ raises the block-wide mean overlap from $0.141$ to $0.719$ and the near-anchor overlap within $L_1 \le 4$ hops from $0.428$ to $0.951$, while the opposite corner $(3,3,3,3)$ at $12$ hops rises from $-0.001$ to $0.227$.
+Thus \texttt{Polar-APE6} suppresses short-distance ultraviolet path noise in $V_x$ while genuine infrared curvature across the $4^4$ block diagonal remains non-trivial and is captured by the learned prolongator.
+Finally, live HMC forward-backward trajectory reversal in our most aggressive 4-bit \texttt{FP4+INT8Q} mode on equilibrium $32^4$ at $\beta=5.60, \kappa=0.1560$ (Sexton-Weingarten Omelyan, $\tau=0.25$) achieves exact symplectic reversibility, with $\mathrm{rms}(\delta U) = 9.04\times 10^{-11}$, $|\Delta H_{\mathrm{rt}}| = 2.37\times 10^{-5}$, and unitarity error $2.31\times 10^{-13}$.
+
+\begin{table}[t]
+\centering
+\caption{Exact physics verification gates on GB10 ($\beta = 5.60$). All \textsc{Gauge-RICE} reduced-precision modes operate inside exact \texttt{FP64} defect correction.}
+\label{tab:gates}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Verification Gate & Measured Result & Status \\
+\midrule
+Local $\SU(3)$ equivariance (\texttt{FP64} / \texttt{FP32}) & $2.22 \times 10^{-15}$ / $1.91 \times 10^{-6}$ & \textsc{Pass} \\
+Local $\SU(3)$ equivariance (deployed \texttt{BF16} C++) & $3.56 \times 10^{-3}$ (outer \texttt{FP64} exact) & \textsc{Pass} \\
+Vanilla ViT (no \textsc{Gauge-RICE}) & $1.45$ & \textsc{Fail} \\
+Held-out $32^4$ ($\kappa=0.1602$) exactness (C++) & $16/16$ ($\le 9.83\times 10^{-7}$) & \textsc{Pass} \\
+$48^4$ propagator parity vs.\ \texttt{QUDA} ($\kappa=0.1580$) & $1.59\times 10^{-9}$ (\texttt{FP16-P}) / $2.39\times 10^{-9}$ (\texttt{FP4-P}) & \textsc{Pass} \\
+HMC reversibility (\texttt{FP4+INT8Q}, $\kappa=0.1560$) & $\mathrm{rms}(\delta U) = 9.04\times 10^{-11}$ & \textsc{Pass} \\
+HMC $|\Delta H_{\mathrm{rt}}|$ (\texttt{FP4+INT8Q}, $\kappa=0.1560$) & $2.37 \times 10^{-5}$ & \textsc{Pass} \\
+Live $48^4$ 2-chain HMC ($27{,}504$ solves) & $\max r = 1.00\times 10^{-8}$ ($0$ breaks) & \textsc{Pass} \\
+Live $64^4$ Hasenbusch ($129$ solves) & $\max r = 2.32 \times 10^{-9}$ ($0$ breaks) & \textsc{Pass} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Controlled Domain-Shift Ablation: Vanilla ViT vs.\ Isotropic 4D Axial ViT}
+
+To separate the contribution of our two physics bridges (\textsc{Gauge-RICE} tokenization and 4D Physical-Scale RoPE) from our backbone refinements, Table~\ref{tab:ablation} and Fig.~\ref{fig:arch}(b) report a controlled three-step causal isolation at matched parameter count ($\approx 19.5\,\mathrm{M}$) and identical $1{,}500$-step ($57\,\mathrm{min}$) training on $32^4$ (all referenced \texttt{EXP} runs are defined individually in Appendix~\ref{app:autoresearch}, Table~\ref{tab:autoresearch_ledger}).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_architecture_and_ablation.pdf}
+\caption{(a) Integration boundary between unmodified upstream \texttt{QUDA} (exact \texttt{FP64} outer defect correction, fermion forces, and Metropolis $H$) and our CUDA/cuBLAS \textsc{Gauge-RICE} preconditioning module (amortized \texttt{BF16} Tensor-Core prolongator setup and bandwidth-compressed \texttt{FP8}/4-bit \texttt{FP4} Galerkin V-cycles). (b) Controlled domain-shift ablation at matched parameter count ($\approx 19.5\,\mathrm{M}$) evaluated in identical pure-PyTorch mode (custom CUDA fine-decoder disabled) on $16$ held-out $32^4$ configurations: removing \textsc{Gauge-RICE} breaks local $\SU(3)$ equivariance ($\epsilon_{\mathrm{equiv}}=1.45$), whereas equipping a generic Stock ViT (\texttt{EXP22}) with \textsc{Gauge-RICE} and 4D Physical RoPE retains $\sim 95\%$ of the iteration efficiency while the Isotropic 4D Axial ViT + \texttt{FiLM} decoder (\texttt{EXP19B}) runs $1.82\times$ faster in pure-PyTorch forward pass ($1.84\times$ on $48^4$), avoids Stock ViT's chiral-tail stall, and scales as $O(N L_b)$ to $64^4$.}
+\label{fig:arch}
+\end{figure*}
+
+\begin{table*}[t]
+\centering
+\caption{Controlled domain-shift ablation at matched parameter count ($\approx 19.5\,\mathrm{M}$) and identical $1{,}500$-step training exclusively on $32^4$ ($\beta = 5.60$). All neural forward times (\texttt{NN Fwd}) and $32^4$ single-pass \texttt{FP32} solves ($16$ held-out configs, $\kappa = 0.1602$) are measured in identical pure-PyTorch runtime with custom CUDA fine-decoder extensions disabled (\texttt{GAUGE\_RICE\_DISABLE\_FAST\_CUDA=1}) for an unconfounded comparison between Stock ViT (\texttt{EXP22}) and Axial ViT (\texttt{EXP19B}). In that pure-PyTorch harness, \texttt{EXP19B} reaches $15/16$ below $10^{-6}$ ($\max r = 1.27\times 10^{-6}$) vs.\ $14/16$ with a genuine $1.94\times 10^{-3}$ stall for Stock ViT, whereas in the deployed C++/cuBLAS solver \texttt{EXP19B} achieves $16/16$ ($\max r = 9.83\times 10^{-7}$, $233\,\mathrm{ms}$ total setup). $64^4$ rows use explicitly tagged \texttt{tiled\_32} scaling (\texttt{FP8+FP16} / \texttt{FP4+INT8Q} direct \texttt{FP32}, $10^{-6}$).}
+\label{tab:ablation}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Model Variant & $\epsilon_{\mathrm{equiv}}$ (\texttt{FP32}) & $32^4$ Pure-PT Pass ($\kappa{=}0.1602$) & $32^4$ Pure-PT Fwd & $32^4$ Iters ($0.1595$/$0.1601$) & $48^4$ Pure-PT Fwd & $64^4$ Iters (\texttt{FP8} / \texttt{FP4}) \\
+\midrule
+Vanilla ViT (no \textsc{Gauge-RICE}) & $1.45$ & \textsc{Fail} & --- & --- & --- & --- \\
+No-RoPE 4D Axial (\texttt{EXP08} / \texttt{EXP19A}) & $1.84\times 10^{-6}$ & $16/16$ (C++) & $267\,\mathrm{ms}$ & $25.3$ / $47.7$ (C++) & $1.30\,\mathrm{s}$ & $68$ / $168$ (\texttt{EXP08}) \\
+Stock All-to-All ViT + Linear Head (\texttt{EXP22}, $19.46\,\mathrm{M}$) & $1.65\times 10^{-6}$ & $14/16$ ($1.94\times 10^{-3}$) & $485\,\mathrm{ms}$ & $26.8$ / $55.1$ & $2.40\,\mathrm{s}$ & $O(N^2)$ ($10\times$ blow-up) \\
+\textbf{Isotropic 4D Axial ViT + \texttt{FiLM} (\texttt{EXP19B}, $19.55\,\mathrm{M}$)} & $1.91\times 10^{-6}$ & $\mathbf{15/16}$ ($1.27\times 10^{-6}$; C++ $16/16$) & $\mathbf{267\,\mathrm{ms}}$ & $\mathbf{25.6}$ / $\mathbf{53.6}$ & $\mathbf{1.30\,\mathrm{s}}$ & $\mathbf{61}$ / $\mathbf{82}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+Removing canonical-frame parallel-transport tokenization (\textsc{Gauge-RICE}) increases local $\SU(3)$ equivariance error from $1.65\times 10^{-6}$ ($2.07\times 10^{-15}$ in \texttt{FP64}) to $1.45$.
+For positional encoding, legacy integer periodic RoPE (\texttt{EXP14}) aliased at Nyquist on $16^4$ crops, while removing Physical RoPE on the equal-step \texttt{EXP19A} ablation increases $64^4$ (\texttt{tiled\_32}, $\kappa=0.1602$) iterations from $61$ to $68$ ($+11.5\%$; $58.65\,\mathrm{s}$ vs.\ $64.15\,\mathrm{s}$) in \texttt{FP8} and the original no-RoPE baseline (\texttt{EXP08}) requires $2.05\times$ more iterations under 4-bit \texttt{FP4+INT8Q} ($168$ vs.\ $82$; $123.93\,\mathrm{s}$ vs.\ $63.83\,\mathrm{s}$).
+
+Without neural weights, \texttt{Polar-APE6} parallel-transport blocks (\texttt{EXP04}) reduce $32^4$ ($\kappa=0.1560$) iterations from $293.7$ to $23.5$, but fail chiral convergence at $\kappa = 0.1601$ ($59/64$ pass), establishing the need for learned IR prolongators.
+Doubling the coarse basis from $N_c = 12$ to $24$ (\texttt{EXP06}--\texttt{EXP12}) slightly increased IR overlap but exceeded L2 cache capacity and slowed end-to-end walltime, whereas $N_c = 12$ ($6+6$ chiral modes) trained with pure Eq.~\eqref{eq:ir_loss} (zero coherence penalty) achieved $16/16$ exact convergence at $\kappa = 0.1602$ in C++.
+
+Replacing our axial backbone and \texttt{FiLM} decoder with a generic Stock All-to-All ViT and linear unpatchify head (\texttt{EXP22}) still preserves exact local equivariance ($1.65\times 10^{-6}$) and retains $\sim 95\%$ of the iteration efficiency ($26.8$ vs.\ $25.6$ iterations at $\kappa=0.1595$, and $55.1$ vs.\ $53.6$ at $\kappa=0.1601$, corresponding to $81\%$--$86\%$ of the iteration reduction relative to the zero-weight \texttt{Polar-APE6} baseline).
+Thus the physics bridges, not custom backbone tricks, perform the primary IR deflation.
+Conversely, evaluating both models strictly in identical pure-PyTorch mode (disabling our custom CUDA fine-decoder extension so no runtime asymmetry confounds the timing) confirms that the Isotropic 4D Axial ViT + \texttt{FiLM} head is required for practical single-GPU scaling. Stock ViT runs $1.82\times$ slower on $32^4$ ($485$ vs.\ $267\,\mathrm{ms}$ neural forward pass), $1.84\times$ slower on $48^4$ ($2.40$ vs.\ $1.30\,\mathrm{s}$), hits a $10\times$ quadratic $O(N^2)$ attention wall on $64^4$, and experienced a chiral-tail stall ($\max r = 1.94\times 10^{-3}$, $14/16$ pass) on $32^4$ at $\kappa=0.1602$ where \texttt{EXP19B} reached $\max r = 1.27\times 10^{-6}$ ($15/16$ below $10^{-6}$ in pure PyTorch, and $16/16$ with $\max r = 9.83\times 10^{-7}$ in the deployed C++/cuBLAS solver).
+
+\subsection{Reduced-Precision Trade-Off and Pinned Upstream \texttt{QUDA} Baselines ($32^4 \to 48^4 \to 64^4$)}
+
+Table~\ref{tab:precision} and Fig.~\ref{fig:scaling} compare \textsc{Gauge-RICE} precision modes directly against clean, unmodified upstream \texttt{QUDA} ($1.1.0$, commit \texttt{c8e10c3cb}) on the same GB10 GPU, gauge configurations, and right-hand sides, strictly separating exact \texttt{FP64} normal-equation force solves ($M_{ee}^\dagger M_{ee} x_e = b_e$, $\mathrm{tol}=10^{-8}$, Part~a) from matched \texttt{FP32} direct Dirac solves ($D x = b$, $\mathrm{tol}=10^{-6}$, Part~b, which includes \texttt{QUDA EO-BiCGStab} alongside classical 2-level \texttt{QUDA-MG}).
+Every \texttt{QUDA} precision and inverter runs an untimed kernel warmup before measurement so autotuning overhead never enters any baseline walltime.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_scaling_and_precision_frontier.pdf}
+\caption{Operator- and tolerance-matched solver walltimes (linear seconds per volume) against unmodified upstream \texttt{QUDA} ($1.1.0$, commit \texttt{c8e10c3cb}) on one $128\,\mathrm{GB}$ \texttt{GB10}, across the same six near-critical test points in both rows ($\kappa$ chosen below each background's chiral limit: $\kappa_c^{\mathrm{val}}\approx 0.16035$ on $\langle P\rangle=0.570$ $32^4$ and \texttt{tiled\_32} $64^4$, vs.\ $\kappa_c^{\mathrm{dyn}}\approx 0.15851$ on smoother $\langle P\rangle=0.573$ dynamical $48^4$; Sec.~\ref{sec:mg}). (a)~Top row: exact \texttt{FP64} normal-equation $1$-RHS force solves ($M_{ee}^\dagger M_{ee}$, $\mathrm{tol}=10^{-8}$): \textsc{Gauge-RICE} achieves $1.80\times$--$2.16\times$ over converging \texttt{QUDA EO-CG (FP16)} and $2.20\times$--$3.59\times$ over \texttt{QUDA EO-CG (FP32)}, reaching $3.12\times$ at $64^4, \kappa=0.1602$ where \texttt{QUDA FP16} stalls ($6.2\times 10^{-8}$ after $8{,}000$ iterations). (b)~Bottom row: matched \texttt{FP32} direct-$D$ $1$-RHS walltimes ($\mathrm{tol}=10^{-6}$, including setup): \textsc{Gauge-RICE} outperforms \texttt{QUDA EO-BiCGStab} by $1.73\times$--$2.64\times$ across all six points, cuts $32^4$/$48^4$ setup+solve by $23.0\times$--$29.4\times$ vs.\ \texttt{QUDA-MG} (shown with broken off-scale bars), avoids \texttt{QUDA-MG}'s $\sim 195\,\mathrm{GiB}$ OOM on $64^4$, and shows \texttt{FP8+FP16} beating 4-bit \texttt{FP4+INT8Q} in single-pass $10^{-6}$ solves at $64^4, \kappa=0.1602$.}
+\label{fig:scaling}
+\end{figure*}
+
+\begin{table*}[t]
+\centering
+\caption{Operator- and tolerance-matched solver and live HMC throughput linked strictly against clean unmodified upstream \texttt{QUDA} ($1.1.0$, commit \texttt{c8e10c3cb}) on a single $128\,\mathrm{GB}$ Blackwell GB10 GPU, separated by exact operator, precision, and tolerance. All \textsc{Gauge-RICE} timings include Tensor-Core neural setup and solve; \texttt{FP8+FP16} denotes \texttt{FP8-U+FP16-S+FP4-P} and \texttt{FP4+INT8Q} denotes hardware 4-bit \texttt{FP4-U+INT8Q-S+FP4-P}. All rows use native dynamical gauge configurations ($32^4$ at $\langle P\rangle=0.5698$, $48^4$ at $\langle P\rangle=0.5729$, and early-thermalization $64^4$ at $\langle P\rangle=0.5495$), except the explicitly tagged $64^4$ (\texttt{tiled\_32}, $\langle P\rangle=0.5698$) rows, which periodically replicate a single $32^4$ configuration $2^4$ times for equilibrated-plaquette systems scaling.}
+\label{tab:precision}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllcccc@{}}
+\toprule
+Lattice & Operator / Target & Solver / Precision & Setup & Iters & Walltime & Speedup vs.\ Best Working \texttt{QUDA} \\
+\midrule
+\multicolumn{7}{l}{\textbf{(a) Exact \texttt{FP64} Normal-Equation Solves ($M_{ee}^\dagger M_{ee}$, $\mathrm{tol}=10^{-8}$) \& Live HMC}} \\
+\midrule
+$32^4$ & $\kappa=0.1560$, $10^{-8}$ & \texttt{QUDA EO-CG} (\texttt{FP16} / \texttt{FP32} / \texttt{FP64}) & --- & $348$ / $348$ / $348$ & $1.88\,\mathrm{s}$ / $3.11\,\mathrm{s}$ / $7.34\,\mathrm{s}$ & $1.00\times$ (\texttt{FP16} ref) \\
+$32^4$ & $\kappa=0.1560$, $10^{-8}$ & \textsc{GR} (\texttt{FP8+FP16} / \texttt{FP4+INT8Q}) & $0.24\,\mathrm{s}$ & $34$ / $35$ & $1.82\,\mathrm{s}$ / $\mathbf{1.67\,\mathrm{s}}$ & $1.13\times$ vs.\ \texttt{FP16} ($1.86\times$ \texttt{FP32}) \\
+$32^4$ & $\kappa=0.1595$, $10^{-8}$ & \texttt{QUDA EO-CG} (\texttt{FP16} / \texttt{FP32} / \texttt{FP64}) & --- & $1{,}849$ / $1{,}806$ / $1{,}806$ & $9.01\,\mathrm{s}$ / $15.10\,\mathrm{s}$ / $37.10\,\mathrm{s}$ & $1.00\times$ (\texttt{FP16} ref) \\
+$32^4$ & $\kappa=0.1595$, $10^{-8}$ & \textsc{GR} (\texttt{FP8+FP16} / \texttt{FP4+INT8Q}) & $0.24\,\mathrm{s}$ & $147$ / $109$ & $6.39\,\mathrm{s}$ / $\mathbf{4.31\,\mathrm{s}}$ & $\mathbf{2.09\times}$ vs.\ \texttt{FP16} ($3.51\times$ \texttt{FP32}) \\
+$32^4$ & $\kappa=0.1601$, $10^{-8}$ & \texttt{QUDA EO-CG} (\texttt{FP16} / \texttt{FP32} / \texttt{FP64}) & --- & $5{,}675$ / $3{,}982$ / $3{,}978$ & $27.05\,\mathrm{s}$ / $33.02\,\mathrm{s}$ / $81.49\,\mathrm{s}$ & $1.00\times$ (\texttt{FP16} $+43\%$ iters) \\
+$32^4$ & $\kappa=0.1601$, $10^{-8}$ & \textsc{GR} (\texttt{FP8+FP16} / \texttt{FP4+INT8Q}) & $0.24\,\mathrm{s}$ & $359$ / $388$ & $15.78\,\mathrm{s}$ / $\mathbf{15.00\,\mathrm{s}}$ & $\mathbf{1.80\times}$ vs.\ \texttt{FP16} ($2.20\times$ \texttt{FP32}) \\
+$32^4$ & Live HMC ($\kappa=0.1560$, eq.) & \texttt{QUDA EO-CG (FP16)} vs.\ \textsc{GR} (\texttt{FP4+INT8Q}) & $0.33\,\mathrm{s}$ & $2{,}835$ vs.\ $319$ & $\mathbf{18.25\,\mathrm{s}}$ vs.\ $20.61\,\mathrm{s}$ & $0.89\times$ (\texttt{QUDA FP16} wins heavy) \\
+$32^4$ & Live HMC ($\kappa=0.1595$, mm.$^\dagger$) & \texttt{QUDA EO-CG (FP32)} vs.\ \textsc{GR} (\texttt{FP4+INT8Q}) & $0.33\,\mathrm{s}$ & $6{,}652$ vs.\ $662$ & $58.17\,\mathrm{s}$ vs.\ $\mathbf{32.05\,\mathrm{s}}$ & $\mathbf{1.82\times}$ vs.\ \texttt{FP32} (\texttt{FP16} stalled) \\
+\midrule
+$48^4$ & $\kappa=0.1580$, $10^{-8}$ & \texttt{QUDA EO-CG} (\texttt{FP16} / \texttt{FP32}) & --- & $1{,}343$ / $1{,}333$ & $35.88\,\mathrm{s}$ / $64.19\,\mathrm{s}$ & $1.00\times$ (\texttt{FP16} ref) \\
+$48^4$ & $\kappa=0.1580$, $10^{-8}$ & \textsc{GR} (\texttt{FP8+FP16} / \texttt{FP4+INT8Q}) & $1.93\,\mathrm{s}$ & $70$ / $76$ & $20.59\,\mathrm{s}$ / $\mathbf{19.27\,\mathrm{s}}$ & $\mathbf{1.86\times}$ vs.\ \texttt{FP16} ($3.33\times$ \texttt{FP32}) \\
+$48^4$ & $\kappa=0.1583$, $10^{-8}$ & \texttt{QUDA EO-CG} (\texttt{FP16} / \texttt{FP32}) & --- & $1{,}831$ / $1{,}785$ & $48.38\,\mathrm{s}$ / $85.54\,\mathrm{s}$ & $1.00\times$ (\texttt{FP16} ref) \\
+$48^4$ & $\kappa=0.1583$, $10^{-8}$ & \textsc{GR} (\texttt{FP8+FP16} / \texttt{FP4+INT8Q}) & $1.92\,\mathrm{s}$ & $87$ / $97$ & $24.93\,\mathrm{s}$ / $\mathbf{23.85\,\mathrm{s}}$ & $\mathbf{2.03\times}$ vs.\ \texttt{FP16} ($3.59\times$ \texttt{FP32}) \\
+\midrule
+$64^4$ & $\kappa=0.1602$, $P{=}0.5495$ & \texttt{QUDA EO-CG} (\texttt{FP16} / \texttt{FP32}) & --- & $321$ / $321$ & $\mathbf{31.96\,\mathrm{s}}$ / $52.22\,\mathrm{s}$ & $1.00\times$ (early-therm mild $\kappa_{\mathrm{cond}}$) \\
+$64^4$ & $\kappa=0.1602$, $P{=}0.5495$ & \textsc{GR} (\texttt{FP8+FP16} / \texttt{FP4+INT8Q}) & $6.23\,\mathrm{s}$ & $31$ / $34$ & $41.17\,\mathrm{s}$ / $32.90\,\mathrm{s}$ & $0.97\times$ vs.\ \texttt{FP16} ($1.59\times$ \texttt{FP32}) \\
+$64^4$ (\texttt{tiled\_32}) & $\kappa=0.1601$, $10^{-8}$ & \texttt{QUDA EO-CG} (\texttt{FP16} / \texttt{FP32}) & --- & $6{,}408$ / $5{,}435$ & $570.1\,\mathrm{s}$ / $826.7\,\mathrm{s}$ & $1.00\times$ (\texttt{FP16} $+18\%$ iters) \\
+$64^4$ (\texttt{tiled\_32}) & $\kappa=0.1601$, $10^{-8}$ & \textsc{GR} (\texttt{FP8+FP16} / \texttt{FP4+INT8Q}) & $6.18\,\mathrm{s}$ & $292$ / $413$ & $\mathbf{263.8\,\mathrm{s}}$ / $312.9\,\mathrm{s}$ & $\mathbf{2.16\times}$ vs.\ \texttt{FP16} ($3.13\times$ \texttt{FP32}) \\
+$64^4$ (\texttt{tiled\_32}) & $\kappa=0.1602$, $10^{-8}$ & \texttt{QUDA EO-CG} (\texttt{FP16} / \texttt{FP32}) & --- & $8{,}000$ / $7{,}562$ & \textsc{Fail} / $1{,}148.7\,\mathrm{s}$ & \texttt{FP16} stalls ($6.2\times 10^{-8}$) \\
+$64^4$ (\texttt{tiled\_32}) & $\kappa=0.1602$, $10^{-8}$ & \textsc{GR} (\texttt{FP8+FP16} / \texttt{FP4+INT8Q}) & $6.22\,\mathrm{s}$ & $430$ / $491$ & $391.0\,\mathrm{s}$ / $\mathbf{368.1\,\mathrm{s}}$ & $\mathbf{3.12\times}$ vs.\ \texttt{FP32} (\texttt{FP8}: $2.94\times$) \\
+$64^4$ & Live Hasenbusch ($P{\approx}0.55$) & \texttt{QUDA EO-CG (FP32)} vs.\ \textsc{GR} (\texttt{EXP20}) & $6.14\,\mathrm{s}$ & $9{,}348$ vs.\ $1{,}039$ & $38.9$ vs.\ $\mathbf{31.2\,\mathrm{min}}$ & $\mathbf{1.25\times}$ ($9.0\times$ iters; \texttt{MG} OOM) \\
+\midrule
+\multicolumn{7}{l}{\textbf{(b) Matched \texttt{FP32} Direct Wilson-Dirac Solves ($D x = b$, $\mathrm{tol}=10^{-6}$)}} \\
+\midrule
+$32^4$ & $\kappa=0.1595$, $10^{-6}$ & \texttt{QUDA EO-BiCGStab} / \texttt{QUDA-MG} & --- / $34.8\,\mathrm{s}$ & $292$ / $20$ & $2.93\,\mathrm{s}$ / $36.29\,\mathrm{s}$ & $1.00\times$ (\texttt{BiCGStab} ref) \\
+$32^4$ & $\kappa=0.1595$, $10^{-6}$ & \textsc{GR} (\texttt{FP8+FP16} / \texttt{FP4+INT8Q}) & $0.24\,\mathrm{s}$ & $25$ / $28$ & $1.30\,\mathrm{s}$ / $\mathbf{1.24\,\mathrm{s}}$ & $\mathbf{2.37\times}$ vs.\ \texttt{BiCGStab} ($29.4\times$ \texttt{MG}) \\
+$32^4$ & $\kappa=0.1601$, $10^{-6}$ & \texttt{QUDA EO-BiCGStab} / \texttt{QUDA-MG} & --- / $54.8\,\mathrm{s}$ & $573$ / $23$ & $5.63\,\mathrm{s}$ / $56.87\,\mathrm{s}$ & $1.00\times$ (\texttt{BiCGStab} ref) \\
+$32^4$ & $\kappa=0.1601$, $10^{-6}$ & \textsc{GR} (\texttt{FP8+FP16} / \texttt{FP4+INT8Q}) & $0.24\,\mathrm{s}$ & $45$ / $59$ & $\mathbf{2.14\,\mathrm{s}}$ / $2.32\,\mathrm{s}$ & $\mathbf{2.64\times}$ vs.\ \texttt{BiCGStab} ($26.6\times$ \texttt{MG}) \\
+$48^4$ & $\kappa=0.1580$, $10^{-6}$ & \texttt{QUDA EO-BiCGStab} / \texttt{QUDA-MG} & --- / $149.8\,\mathrm{s}$ & $209$ / $19$ & $11.80\,\mathrm{s}$ / $156.6\,\mathrm{s}$ & $1.00\times$ (\texttt{MG} $58.9\,\mathrm{GiB}$) \\
+$48^4$ & $\kappa=0.1580$, $10^{-6}$ & \textsc{GR} (\texttt{FP8+FP16} / \texttt{FP4+INT8Q}) & $1.99\,\mathrm{s}$ & $21$ / $22$ & $7.36\,\mathrm{s}$ / $\mathbf{6.81\,\mathrm{s}}$ & $\mathbf{1.73\times}$ vs.\ \texttt{BiCGStab} ($23.0\times$ \texttt{MG}) \\
+$48^4$ & $\kappa=0.1583$, $10^{-6}$ & \texttt{QUDA EO-BiCGStab} / \texttt{QUDA-MG} & --- / $180.4\,\mathrm{s}$ & $272$ / $20$ & $15.18\,\mathrm{s}$ / $187.8\,\mathrm{s}$ & $1.00\times$ (\texttt{MG} $58.8\,\mathrm{GiB}$) \\
+$48^4$ & $\kappa=0.1583$, $10^{-6}$ & \textsc{GR} (\texttt{FP8+FP16} / \texttt{FP4+INT8Q}) & $1.99\,\mathrm{s}$ & $22$ / $25$ & $7.62\,\mathrm{s}$ / $\mathbf{7.45\,\mathrm{s}}$ & $\mathbf{2.04\times}$ vs.\ \texttt{BiCGStab} ($25.2\times$ \texttt{MG}) \\
+$64^4$ & $\kappa=0.1602$, $P{=}0.5495$ & \texttt{QUDA EO-BiCGStab} vs.\ \textsc{GR} (\texttt{FP4+INT8Q}) & $6.30\,\mathrm{s}$ & $65$ vs.\ $10$ & $\mathbf{12.50\,\mathrm{s}}$ vs.\ $13.49\,\mathrm{s}$ & $0.93\times$ (setup crossover) \\
+$64^4$ (\texttt{tiled\_32}) & $\kappa=0.1601$, $10^{-6}$ & \texttt{QUDA EO-BiCGStab} / \texttt{QUDA-MG} & --- / \textsc{OOM} & $596$ / --- & $103.95\,\mathrm{s}$ / \textsc{OOM} & $1.00\times$ (\texttt{MG} $\sim 195\,\mathrm{GiB}$) \\
+$64^4$ (\texttt{tiled\_32}) & $\kappa=0.1601$, $10^{-6}$ & \textsc{GR} (\texttt{FP8+FP16} / \texttt{FP4+INT8Q}) & $6.25\,\mathrm{s}$ & $50$ / $68$ & $\mathbf{49.35\,\mathrm{s}}$ / $54.16\,\mathrm{s}$ & $\mathbf{2.11\times}$ vs.\ \texttt{BiCGStab} \\
+$64^4$ (\texttt{tiled\_32}) & $\kappa=0.1602$, $10^{-6}$ & \texttt{QUDA EO-BiCGStab} vs.\ \textsc{GR} (\texttt{FP8} / \texttt{FP4}) & $6.25\,\mathrm{s}$ & $720$ vs.\ $65$ / $87$ & $125.07\,\mathrm{s}$ vs.\ $\mathbf{62.13}$ / $67.75\,\mathrm{s}$ & $\mathbf{2.01\times}$ (\texttt{FP8} beats \texttt{FP4}) \\
+\bottomrule
+\multicolumn{7}{l}{\footnotesize $^\dagger$Quenched-mismatch $32^4$ MD trajectory ($\kappa_{\mathrm{sea}}=0.1560 \to \kappa=0.1595$, $\Delta H=9.4\times 10^7$, $\mathrm{rms}(\delta U)=3.83\times 10^{-8}$, $|\Delta H_{\mathrm{rt}}|=2.04\times 10^{-2}$). The $0.33\,\mathrm{s}$ setup on the two $32^4$ Live HMC rows reflects pre-\texttt{EXP20} \texttt{FP32} feature extraction ($0.24\,\mathrm{s}$ post-\texttt{EXP20}).}
+\end{tabular}%
+}
+\end{table*}
+
+Separating exact normal-equation solves from direct solves reveals clear physical and numerical boundaries, including regimes where classical unpreconditioned solvers match or beat neural multigrid.
+In heavy-mass or mildly conditioned regimes ($32^4$ equilibrium live HMC at $\kappa = 0.1560$, where \texttt{QUDA EO-CG (FP16)} finishes in $18.25\,\mathrm{s}$ vs.\ $20.61\,\mathrm{s}$ for \textsc{Gauge-RICE}, and early-thermalization $64^4$ at $\langle P \rangle = 0.5495$, where \texttt{QUDA EO-CG} needs only $321$ iterations and \texttt{QUDA EO-BiCGStab} finishes in $12.50\,\mathrm{s}$ vs.\ $13.49\,\mathrm{s}$), setup overhead is comparable to the Krylov solve and unpreconditioned \texttt{QUDA} matches or wins.
+Once the quark mass becomes light on equilibrated backgrounds, however, \textsc{Gauge-RICE} yields consistent walltime speedups across every lattice volume and both operators.
+On $32^4$, exact \texttt{FP64} normal-equation solves in \texttt{FP4+INT8Q} beat converging \texttt{QUDA EO-CG (FP16)} by $2.09\times$ at $\kappa=0.1595$ ($3.51\times$ vs.\ \texttt{FP32}, $8.62\times$ vs.\ \texttt{FP64}) and $1.80\times$ at $\kappa=0.1601$ ($2.20\times$ vs.\ \texttt{FP32}, where \texttt{QUDA FP16} already incurs $+43\%$ extra iterations: $5{,}675$ vs.\ $3{,}982$), while matched \texttt{FP32} direct solves beat \texttt{QUDA EO-BiCGStab} by $2.37\times$--$2.64\times$ ($26.6\times$--$29.4\times$ faster than single-RHS \texttt{QUDA-MG}).
+On thermalized $48^4$ ($\langle P \rangle = 0.5729$), zero-shot $32^4$ weights cut \texttt{QUDA-MG} setup by $75\times$--$91\times$ ($1.99\,\mathrm{s}$ vs.\ $149.8$--$180.4\,\mathrm{s}$), outperform \texttt{QUDA EO-CG (FP16)} by $1.86\times$--$2.03\times$ ($3.33\times$--$3.59\times$ vs.\ \texttt{FP32}) in exact \texttt{FP64} $M_{ee}^\dagger M_{ee}$, and beat \texttt{QUDA EO-BiCGStab} by $1.73\times$--$2.04\times$ ($23.0\times$--$25.2\times$ vs.\ single-RHS \texttt{QUDA-MG}) in matched \texttt{FP32} direct solves.
+On explicitly tagged \texttt{tiled\_32} $64^4$ ($\langle P \rangle = 0.5698$), \texttt{QUDA EO-CG (FP16)} stalls at $\kappa = 0.1602$ ($6.22\times 10^{-8}$ after $8{,}000$ iterations), where \textsc{Gauge-RICE} achieves $3.12\times$ (\texttt{FP4+INT8Q}, $368.1\,\mathrm{s}$) and $2.94\times$ (\texttt{FP8+FP16}, $391.0\,\mathrm{s}$) over the fastest converging \texttt{QUDA} baseline (\texttt{FP32}, $1{,}148.7\,\mathrm{s}$), while matched \texttt{FP32} direct solves achieve $2.01\times$--$2.11\times$ over \texttt{QUDA EO-BiCGStab}.
+(Across two independent full-suite runs, every \texttt{QUDA} baseline repeated identically in iteration count and within $< 1\%$ walltime.)
+
+Comparing 8-bit and 4-bit V-cycle storage highlights an informative precision-vs.-tolerance trade-off.
+Inside exact \texttt{FP64} outer defect correction (Part~a), each inner solve targets only $\mathrm{tol}_{\mathrm{inner}} \sim 10^{-4}$, so 4-bit \texttt{FP4+INT8Q} inflates total iterations modestly ($+8\%$--$14\%$: e.g., $491$ vs.\ $430$ at $64^4, \kappa=0.1602$) while cutting time per iteration by $\sim 18.6\%$ ($0.688$ vs.\ $0.845\,\mathrm{s/it}$ on $64^4$), making \texttt{FP4+INT8Q} faster than \texttt{FP8+FP16} on almost every exact \texttt{FP64} force solve (except when \texttt{FP8+FP16} avoids an extra inner pass, as at $64^4, \kappa=0.1601$, $263.8$ vs.\ $312.9\,\mathrm{s}$), and $1.27\times$--$1.34\times$ faster than \texttt{GR FP16-all} on $32^4$.
+In single-pass \texttt{FP32} direct solves pushed all the way to $10^{-6}$ (Part~b), however, 4-bit quantization noise near the chiral limit inflates iterations more steeply ($59$ vs.\ $45$ at $32^4, \kappa=0.1601$; $87$ vs.\ $65$ at $64^4, \kappa=0.1602$, and up to $119$ vs.\ $61$ under compound \texttt{EXP20} \texttt{FP16}-feature rounding), making \texttt{FP8+FP16} consistently faster for single-pass near-critical direct solves.
+For live $32^4$ HMC trajectories (\texttt{EXP18}), we separate equilibrium $\kappa=0.1560$ reversibility ($\mathrm{rms}(\delta U)=9.04\times 10^{-11}$, $|\Delta H_{\mathrm{rt}}|=2.37\times 10^{-5}$, where \texttt{QUDA FP16} runs faster at $18.25$ vs.\ $20.61\,\mathrm{s}$) from the quenched-mismatch $\kappa=0.1595$ timing benchmark ($32.05$ vs.\ $58.17\,\mathrm{s} = 1.82\times$ over \texttt{QUDA FP32} while \texttt{QUDA FP16} stalled, with $\Delta H = 9.4\times 10^7$, $\mathrm{rms}(\delta U) = 3.83\times 10^{-8}$, and $|\Delta H_{\mathrm{rt}}| = 2.04\times 10^{-2}$).
+
+\subsection{Live Zero-Shot $48^4$ Dynamical 2-Chain Thermalization and Hadron Spectroscopy}
+
+To test exact \texttt{FP64}-refined dynamical sampling under simultaneous volume transfer ($32^4 \to 48^4$) and sea-quark-mass transfer ($\kappa_{\mathrm{sea}} = 0.1560 \to 0.1580$), we deploy the $32^4$-trained \texttt{EXP19B} weights zero-shot in live $N_f = 2$ unimproved Wilson HMC on $48^4$ at $\beta = 5.60, \kappa_{\mathrm{sea}} = \kappa_{\mathrm{val}} = 0.1580$ (the canonical T$\chi$L benchmark point~\cite{orth2005}, below $\kappa_c^{\mathrm{dyn}}(\beta=5.60) \approx 0.15851$~\cite{eicker1999}).
+Using our \texttt{EXP20} low-memory mode and \texttt{FP8+FP16} V-cycle inside exact \texttt{FP64} defect correction, two independent $48^4$ Markov chains started from separate disordered initializations below equilibrium (\texttt{chain-below-1} from cold+heatbath $\beta_{\mathrm{init}}=5.50$, $P_0=0.5197$; \texttt{chain-hot-1} from hot+heatbath $\beta_{\mathrm{init}}=5.65$, $P_0=0.5288$) run concurrently on a single $128\,\mathrm{GB}$ GB10 Spark at $\sim 64\,\mathrm{GiB}$ combined peak RAM ($\sim 32\,\mathrm{GiB}$ per chain; Fig.~\ref{fig:hmc48}).
+
+Across $540$ combined dynamical $48^4$ trajectories ($267$ on \texttt{chain-below-1}, $273$ on \texttt{chain-hot-1}, reaching accepted MD times $t_{\mathrm{MD}} = 115.5$ and $133.0$; $27{,}504$ cumulative exact \texttt{FP64} solves at $10^{-8}/10^{-10}$), \textsc{Gauge-RICE} records zero solver breakdowns, $\max r \le 1.00\times 10^{-8}$, and $\mathrm{SU}(3)$ unitarity error $\le 1.06\times 10^{-13}$.
+Increasing integration resolution to $n_{\mathrm{steps}}=26$ ($\tau=0.50$, $\delta\tau=0.0192$) restored acceptance to $32/34$ ($94.1\%$), and extending to unit-length trajectories ($\tau=1.00$) with two-level Hasenbusch mass preconditioning~\cite{hasenbusch2001} ($\kappa_{\mathrm{hb}}=0.1560$, $20\times 1\times 4$ nested Omelyan, $123$ exact solves/traj) eliminated single-pseudofermion light-quark force spikes and maintained $46/54$ ($85.2\%$) acceptance ($|\Delta H| \le 1.27$, $\langle \Delta H \rangle = +0.15 / +0.06$) while driving the plaquette smoothly upward from $0.5725 \to 0.5729$ (reaching $0.57290$ and $0.57277$, with split-$\hat{R}(P) = 1.55$ confirming ongoing relaxation).
+Topological charge tunnels freely across $Q \in [-42, +41]$ with Hasenbusch-window split-$\hat{R}(Q) = 1.02$, $\hat{R}(Q^2) = 1.00$, and wave-1 Fourier $\hat{R}(w_1) = 0.99$ ($\tau_{\mathrm{int}}(Q) = 0.81$ trajectories over the $\tau=1.0$ segment).
+
+Integrating our \textsc{Gauge-RICE} preconditioning module directly into our \texttt{QUDA} hadron spectroscopy driver passes exact quark-propagator parity (in \texttt{QUDA}'s DeGrand-Rossi chiral $\gamma$-matrix basis) on $48^4$ ($63.7\,\mathrm{M}$ degrees of freedom, $\mathrm{tol}=10^{-10}$). Specifically, \textsc{Gauge-RICE} (\texttt{FP8-U+FP16-S+FP16-P}) converges in $29$ iterations ($r = 4.58\times 10^{-11}$) versus $308$ iterations for \texttt{QUDA} BiCGStab ($r = 8.46\times 10^{-11}$), a $10.6\times$ iteration reduction with relative propagator difference $1.585\times 10^{-9}$ (and our pinned-upstream \texttt{QUDA} Suite~C check independently verifies \texttt{FP8-U+FP16-S+FP4-P} parity at $2.39\times 10^{-9}$, $50$ vs.\ $381$ iterations, $16.23$ vs.\ $48.63\,\mathrm{s}$, a $3.00\times$ walltime speedup).
+Measuring $Z_4$ random-wall meson correlators ($12$ exact inversions per configuration, mean $97.7\,\mathrm{s}$ per $12$-RHS propagator, $168$ exact solves, $0$ breakdowns) and \texttt{QUDA} Wilson gradient flow ($t_0$~\cite{luscher2010flow} and $w_0$~\cite{borsanyi2012w0}) across $14$ interleaved $48^4$ configurations ($T = 140$--$228$) provides a direct spectroscopic thermalization thermometer [Fig.~\ref{fig:hmc48}(c) and Table~\ref{tab:spectroscopy}].
+Along the relaxation curve, $\langle P \rangle$ rises from $0.57101 \to 0.57229$, $a m_\pi$ drops monotonically from $0.377 \to 0.292$ (at $T = 220$; $0.2940$ at $T = 222$; $0.3031(37)$ on the late six $\tau=1.0$ configurations), $a m_\rho$ drops from $0.532 \to 0.447$ ($0.461(10)$), $a m_{\mathrm{PCAC}}$ drops from $0.0426 \to 0.0287$ ($0.0305(6)$), and Wilson-flow $\sqrt{t_0}/a$ rises from $1.415 \to 1.614$ ($1.583(10)$; $w_0/a = 1.576(12)$).
+While short $\tau=0.50$ trajectories briefly gave an apparent local plateau near $\langle P \rangle = 0.57196$ ($\hat{R}(P) = 0.965$ over $14$ trajectories/chain), extending to $\tau=1.00$ and tracking $a m_\pi(T)$ directly reveals that both chains are still relaxing smoothly toward T$\chi$L's $24^3 \times 40$ equilibrium ($\langle P \rangle = 0.573375(16)$, $a m_\pi = 0.1991(33)$~\cite{orth2005}), illustrating both the genuine autocorrelation scale of $48^4$ chiral HMC and the value of spectroscopic thermalization checks.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig4_48x4_thermalization_and_spectroscopy.pdf}
+\caption{Live zero-shot $48^4$ ($5.31\,\mathrm{M}$ sites) dynamical $N_f=2$ Wilson HMC ($\beta=5.60, \kappa_{\mathrm{sea}}=\kappa_{\mathrm{val}}=0.1580$) using $32^4$-trained \textsc{Gauge-RICE} weights (\texttt{EXP19B}) on one $128\,\mathrm{GB}$ GB10 workstation ($\sim 64\,\mathrm{GiB}$ combined peak RAM, $27{,}504$ exact \texttt{FP64} solves, $0$ breakdowns). (a) Plaquette relaxation vs.\ accepted MD time ($t_{\mathrm{MD}} = 115.5, 133.0$) for two independent chains ($T=267$ and $T=273$) approaching T$\chi$L $24^3 \times 40$ equilibrium ($0.573375(16)$~\cite{orth2005}), marking the transitions to unit-length trajectories ($\tau=1$) and two-level Hasenbusch preconditioning (HB, $\kappa_{\mathrm{hb}}=0.1560$, $85.2\%$ acceptance). (b) Unhindered topological charge tunneling across $Q \in [-42, +41]$ ($\hat{R}(Q)=1.02$, $\hat{R}(Q^2)=1.00$). (c) Exact $48^4$ \textsc{Gauge-RICE} (\texttt{FP16-P}) hadron spectroscopy (propagator parity $1.59\times 10^{-9}$ vs.\ \texttt{QUDA}, $10.6\times$ fewer iterations) and Wilson flow across $14$ configurations ($T=140$--$228$), tracking $a m_\pi$ ($0.377 \to 0.292$), $a m_\rho$ ($0.532 \to 0.447$), $a m_{\mathrm{PCAC}}$ ($0.043 \to 0.029$), and $\sqrt{t_0}/a$ ($1.41 \to 1.61$) monotonically toward T$\chi$L equilibrium.}
+\label{fig:hmc48}
+\end{figure*}
+
+\begin{table*}[t]
+\centering
+\caption{Dynamical $N_f=2$ Wilson ($\beta=5.60$) spectroscopy and Wilson-flow ($t_0$~\cite{luscher2010flow}, $w_0$~\cite{borsanyi2012w0}) validation against published SESAM ($16^3 \times 32$~\cite{eicker1999}; re-analysis in Ref.~\cite{orth2005}) and T$\chi$L ($24^3 \times 40$, antiperiodic temporal fermion BCs~\cite{orth2005}) benchmarks. Our periodic $32^4$ reference ensemble ($N=120$, equilibrated, generated with \texttt{QUDA} to validate our HMC and spectroscopy drivers and supply training configurations) matches Ref.~\cite{orth2005}'s re-analysis to $< 0.1\sigma$; our periodic $48^4$ ensemble is generated zero-shot with \textsc{Gauge-RICE} (late $\tau=1.0$ window, $N=6$ configs, still relaxing toward T$\chi$L equilibrium).}
+\label{tab:spectroscopy}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Ensemble ($\beta=5.60$) & Observable & This Work & Published & Ref. \\
+\midrule
+$32^4, \kappa=0.1560$ & $a m_\pi$ & $0.44685(74)$ & $0.4452^{+32}_{-29}$ / $0.4469(23)$ & \cite{eicker1999,orth2005} \\
+$32^4, \kappa=0.1560$ & $a m_\rho$ & $0.5366(14)$ & $0.5345^{+54}_{-49}$ / $0.5365(36)$ & \cite{eicker1999,orth2005} \\
+$32^4, \kappa=0.1560$ & $\sqrt{t_0}/a$ / $w_0/a$ & $1.614(3)$ / $1.656(3)$ & --- & --- \\
+\midrule
+$48^4, \kappa=0.1580$ & $\langle P \rangle$ (late HB $\tau=1$) & $0.5725 \to 0.5729$ ($\hat{R}(P)=1.55$) & $0.573375(16)$ & \cite{orth2005} \\
+$48^4, \kappa=0.1580$ & $\hat{R}(Q)$ / $\hat{R}(Q^2)$ / $\hat{R}(w_1)$ & $1.02$ / $1.00$ / $0.99$ & --- & --- \\
+$48^4, \kappa=0.1580$ & $a m_\pi$ (late $\tau=1$) & $0.3031(37)$ ($0.292$ at $T{=}220$) & $0.1991(33)$ & \cite{orth2005} \\
+$48^4, \kappa=0.1580$ & $a m_\rho$ (late $\tau=1$) & $0.461(10)$ ($0.447$ at $T{=}222$) & $0.3519(86)$ & \cite{orth2005} \\
+$48^4, \kappa=0.1580$ & $a m_{\mathrm{PCAC}}$ / $\sqrt{t_0}/a$ & $0.0305(6)$ / $1.583(10)$ & --- & --- \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig5_64x4_physical_hmc.pdf}
+\caption{Live single-GPU $64^4$ ($16.78\,\mathrm{M}$ sites) near-critical ($\kappa=0.1602$) two-level Hasenbusch HMC stress test on one $128\,\mathrm{GB}$ \texttt{GB10} workstation. (a) Plaquette $\langle P \rangle = 0.541 \to 0.550$ and topological charge $Q$ across three early-thermalization trajectories (downhill relaxation $\Delta H \in \{-14.0, -9.4, -7.4\}$, $129/129$ exact \texttt{FP64} solves, $0$ breakdowns, $\max r = 2.32\times 10^{-9}$, $\sim 94$--$96\,\mathrm{GiB}$ peak RAM). (b) Directly measured steady-state trajectory cost breakdown on the same early-thermalization ($P \approx 0.55$) Hasenbusch schedule: \textsc{Gauge-RICE} ($31.2\,\mathrm{min/traj}$, $1{,}039$ iters) runs $1.25\times$ faster than unmodified \texttt{QUDA EO-CG} (\texttt{FP32}, $38.9\,\mathrm{min/traj}$, $9{,}348$ iters, $9.0\times$ fewer iterations), whereas classical \texttt{QUDA-MG} requires $\sim 195\,\mathrm{GiB}$ (volume-scaled from $48^4$, OOM).}
+\label{fig:hmc64}
+\end{figure*}
+
+\subsection{Live Single-GPU $64^4$ Near-Critical ($\kappa=0.1602$) Hasenbusch HMC Stress Test}
+
+To test single-GPU unified-memory capacity, Hasenbusch integration, and near-critical solver stability at $16\times$ the training volume (Sec.~\ref{sec:mg}), we ran live two-level Hasenbusch-preconditioned~\cite{hasenbusch2001} HMC on $64^4$ ($16{,}777{,}216$ sites) at $\kappa = 0.1602$ with intermediate mass parameter $\kappa_{\mathrm{hb}} = 0.1580$ ($\tau = 0.25$, $4 \times 2 \times 4$ nested Omelyan integrator, $43$ exact \texttt{FP64} Dirac solves per trajectory) on early-thermalization ($\langle P \rangle = 0.541 \to 0.550$) backgrounds.
+Classical \texttt{QUDA-MG} exceeds the $128\,\mathrm{GB}$ unified memory ($\sim 195\,\mathrm{GiB}$ volume-scaled from $48^4$).
+For a matched control on the same early-thermalization background ($P = 0.5495 \to 0.5511$, $\Delta H = -5.9$), a single trajectory of unpreconditioned \texttt{QUDA EO-CG} (\texttt{FP32} sloppy, exact \texttt{FP64} outer) took $38.9\,\mathrm{min/traj}$ ($2{,}334.1\,\mathrm{s}$, $9{,}348$ CG iterations, $\max = 375$ iters/solve, $\sim 83.4\,\mathrm{GiB}$ peak RAM) because the lower plaquette is roughly an order of magnitude better conditioned than equilibrated $P = 0.570$ backgrounds ($7{,}562$ CG iterations for a single solve in Table~\ref{tab:precision}).
+With \textsc{Gauge-RICE} (\texttt{EXP19B}) and our \texttt{EXP20} unified-memory optimizations, three consecutive Hasenbusch trajectories were accepted ($3/3$, downhill early-thermalization relaxation $\Delta H \in \{-14.0, -9.4, -7.4\}$, $129$ exact solves, $0$ breakdowns, $\max r \in [2.01\times 10^{-9}, 2.32\times 10^{-9}]$, $\mathrm{err}_{\mathrm{SU(3)}} \le 9.33\times 10^{-15}$) in both \texttt{FP4+INT8Q} (Trajectory~1, $\sim 94\,\mathrm{GiB}$ peak RAM) and \texttt{FP8+FP16} (Trajectories~2--3, $\sim 96\,\mathrm{GiB}$ peak RAM), reaching a steady-state post-tunecache walltime of $31.2\,\mathrm{min/traj}$ ($1{,}039$ iterations), a directly measured $1.25\times$ walltime speedup and $9.0\times$ iteration reduction over \texttt{QUDA EO-CG} even in this mildly conditioned early-thermalization regime (Fig.~\ref{fig:hmc64}).
+
+% ==============================================================================
+\section{Conclusions}
+\label{sec:discussion}
+% ==============================================================================
+
+Adaptive multigrid preconditions four-dimensional Wilson-Dirac inversions by separating high-frequency fine-grid smoothing from coarse-grid deflation of long-wavelength infrared quark modes.
+By substantially compressing the preconditioned condition number across lattice volumes, it suppresses critical slowing down near the chiral limit and makes the V-cycle tolerant of reduced-precision arithmetic inside exact double-precision outer refinement.
+On modern GPUs whose peak performance resides in dense, reduced-precision Tensor Cores, however, single-RHS inversions remain memory-bandwidth bound.
+Classical adaptive multigrid (\texttt{QUDA-MG}) also incurs a large per-configuration iterative setup cost and an $O(V)$ memory footprint scaling to $\sim 195\,\mathrm{GiB}$ on $64^4$, exceeding the $128\,\mathrm{GB}$ unified memory of a single workstation.
+
+Building on emerging neural operator-learning surrogates for lattice gauge theory, we constructed a self-supervised neural surrogate dedicated to the multigrid prolongator $P$, trained strictly without labeled target solutions via a near-null-space infrared projection objective.
+Because training requires only inexpensive $32^4$ configurations at heavy sea-quark mass ($\kappa_{\mathrm{sea}} = 0.1560$) and the resulting weights are reused zero-shot on $48^4$ and $64^4$ lattices at lighter quark masses ($\kappa = 0.1580$--$0.1602$), the base training cost stays small compared to the target production ensembles.
+To run unmodified dense Transformer and FlashAttention kernels without sacrificing exact local $\SU(3)$ symmetry, we isolated gauge covariance at the $4^4$-block boundary via $O(N)$ \texttt{Polar-APE6} spanning-tree parallel transport (\textsc{Gauge-RICE}), rather than writing bespoke fine-grid gauge-equivariant kernels.
+This boundary canonicalization allows standard dense Transformer blocks (an Isotropic 4D Axial ViT paired with a \texttt{FiLM} fine-site decoder and sub-Nyquist four-dimensional physical-scale toroidal RoPE adapted from subsurface geophysics) to execute directly on \texttt{BF16} Tensor Cores on the $256\times$-smaller coarse lattice before covariant de-tokenization and differentiable Newton-Schulz polar orthonormalization.
+Embedding the resulting two-level exact Galerkin V-cycle inside exact \texttt{FP64} unmodified upstream \texttt{QUDA} outer iterative refinement, fermion forces, and Metropolis acceptance allows its bandwidth-bound operators to use Blackwell \texttt{FP8} and hardware 4-bit \texttt{FP4} (\texttt{E2M1}) storage while preserving double-precision solver accuracy and symplectic HMC reversibility.
+On the $128\,\mathrm{GB}$ Blackwell \texttt{GB10} reference architecture, this reduced-precision hierarchy compressed the V-cycle working set by $3.2\times$, improving solve throughput directly, and paired with five unified-memory optimizations (\texttt{EXP20}, reclaiming $52.3\,\mathrm{GiB}$ on $64^4$ with zero iteration loss in \texttt{FP8+FP16}) cut peak memory enough to fit live $64^4$ HMC on a single workstation.
+
+Across $32^4$, $48^4$, and $64^4$ lattices linked against clean unmodified upstream \texttt{QUDA} ($1.1.0$, commit \texttt{c8e10c3cb}), our measurements verify local $\SU(3)$ equivariance to $2.22\times 10^{-15}$ in \texttt{FP64} and $1.91\times 10^{-6}$ in \texttt{FP32} ($3.56\times 10^{-3}$ in deployed \texttt{BF16} cuBLAS, unbiased under outer \texttt{FP64} refinement), $48^4$ quark-propagator parity of $1.59\times 10^{-9}$ (\texttt{FP16-P}, $10.6\times$ fewer iterations) and $2.39\times 10^{-9}$ (\texttt{FP4-P}, $7.6\times$ fewer iterations, $3.00\times$ walltime speedup) against \texttt{QUDA} BiCGStab, and equilibrium $32^4$ symplectic HMC reversibility of $\mathrm{rms}(\delta U) = 9.04\times 10^{-11}$ even under 4-bit \texttt{FP4+INT8Q} V-cycles.
+In a parameter-matched pure-PyTorch ablation (disabling custom CUDA fine-decoder extensions on both models), the two physics bridges (\textsc{Gauge-RICE} and 4D physical-scale RoPE) retain $\sim 95\%$ of the iteration efficiency even on a generic stock ViT, whereas the Isotropic 4D Axial ViT and \texttt{FiLM} decoder deliver $1.82\times$ ($32^4$) and $1.84\times$ ($48^4$) faster forward execution, avoid Stock ViT's chiral-tail stall, and maintain $O(N L_b)$ scaling to $64^4$.
+On Blackwell \texttt{GB10}, Tensor-Core prolongator setup is $75\times$--$91\times$ faster than classical \texttt{QUDA-MG} on thermalized $48^4$ ($1.99\,\mathrm{s}$ vs.\ $149.8$--$180.4\,\mathrm{s}$).
+In light-quark exact \texttt{FP64} normal-equation inversions ($M_{ee}^\dagger M_{ee}$, $10^{-8}$), \textsc{Gauge-RICE} runs $1.80\times$--$2.16\times$ faster than converging \texttt{QUDA EO-CG (FP16)} and $2.20\times$--$3.59\times$ faster than \texttt{QUDA EO-CG (FP32)} across $32^4$, thermalized $48^4$, and tagged \texttt{tiled\_32} $64^4$ (reaching $3.12\times$ at $64^4, \kappa = 0.1602$ where \texttt{QUDA FP16} stalls), while matched \texttt{FP32} direct solves run $1.73\times$--$2.64\times$ faster than \texttt{QUDA EO-BiCGStab} ($23.0\times$--$29.4\times$ faster than single-RHS \texttt{QUDA-MG}).
+At the same time, our benchmarks map clear scope boundaries where unpreconditioned \texttt{QUDA} matches or wins (heavy-mass $\kappa = 0.1560$ live HMC and mildly conditioned early-thermalization $64^4$ solves) and where \texttt{FP8+FP16} outperforms 4-bit \texttt{FP4+INT8Q} in single-pass $10^{-6}$ direct solves near the chiral limit.
+Finally, $32^4$-trained weights transfer zero-shot across a $16\times$ volume jump and shifted sea-quark masses, supporting concurrent two-chain $48^4$ dynamical HMC thermalization ($540$ trajectories, $27{,}504$ exact solves, $0$ breakdowns, $\sim 64\,\mathrm{GiB}$ combined peak RAM) and live single-GPU $64^4$ near-critical Hasenbusch HMC ($1.25\times$ faster than \texttt{QUDA EO-CG} even on early-thermalization backgrounds, $\sim 94$--$96\,\mathrm{GiB}$ peak RAM) on a single $128\,\mathrm{GB}$ workstation.
+
+This study is limited to single-GPU unified-memory scaling on one \texttt{GB10} superchip and a single bare coupling $\beta = 5.60$ (fixed lattice spacing $a$ with varying box size $L$). Neither distributed multi-GPU scaling across rack-scale Blackwell (\texttt{GB200 NVL72}) systems nor transfer across multiple bare couplings has been tested.
+Extending physical-scale RoPE to scale with the lattice spacing $a(\beta)$ for interpolation across multiple $\beta$ values, testing alternative spanning-tree tokenizers (such as center-rooted shortest-path trees or hypercubic-averaged parallel transport), implementing 16-element \texttt{E4M3} micro-block scaling inside the 4-bit V-cycle, and incorporating improved Clover/SLIC fermion actions for $N_f = 2+1$ ensembles remain subjects for future work.
+
+\section*{Conflicts of Interest}
+
+The author declares no competing financial interests.
+
+\section*{AI Use Disclosure}
+
+The author used generative AI coding and research assistants (Google Antigravity CLI v1.6.4 powered by Gemini~4~Neon, \texttt{gemini-4-neon}) to assist with C++/CUDA/Python software implementation, automated benchmark and verification scripting, deterministic \texttt{matplotlib} figure generation from raw JSON outputs, manuscript drafting and editing, and citation/claim cross-checking.
+All scientific hypotheses, gauge-equivariant architectural designs, and experimental protocols were formulated and directed by the author, who takes full responsibility for the accuracy, integrity, and originality of this work.
+Every code path and quantitative claim reported in this manuscript was independently verified by direct execution against unmodified upstream \texttt{QUDA} ($1.1.0$, commit \texttt{c8e10c3cb}) through automated exact-\texttt{FP64} physics gates, repeated end-to-end benchmark runs, and an automated manuscript consistency linter.
+
+\section*{Data Availability}
+
+The source code, trained model weights, raw JSON benchmark receipts, and automated reproducibility test suite supporting the findings of this article are openly available at \url{https://github.com/SparkFusion-Labs/gauge-rice}.
+Multi-gigabyte binary $48^4$ and $64^4$ gauge configurations generated during live HMC runs are available from the author upon reasonable request.
+
+\appendix
+
+% ==============================================================================
+\section{Implementation, Unified-Memory Optimizations, and Training Hyperparameters}
+\label{app:impl}
+% ==============================================================================
+
+\subsection{Unified-Memory Co-Design Breakdown (\texttt{EXP20})}
+
+Table~\ref{tab:memdiet} summarizes the buffer optimizations that reclaimed $\sim 52.3\,\mathrm{GiB}$ on $64^4$ ($16.78\,\mathrm{M}$ sites) while cutting setup time by $18.4\%$ on $32^4$ ($284.9 \to 232.5\,\mathrm{ms}$) and $10.9\%$ on $64^4$ ($6.89 \to 6.14\,\mathrm{s}$) with zero iteration loss in \texttt{FP8+FP16} ($61$ vs.\ $61$ iterations at $64^4, \kappa=0.1602$; single-pass $10^{-6}$ 4-bit iterations rise from $82$ to $119$ under compound \texttt{FP16}-feature rounding).
+
+\begin{table}[b]
+\centering
+\caption{Unified-memory buffer optimizations (\texttt{EXP20}) on $64^4$ ($V = 16.78\,\mathrm{M}$ sites; zero iteration penalty in \texttt{FP8+FP16}).}
+\label{tab:memdiet}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lc@{}}
+\toprule
+Optimization & $64^4$ RAM Saved \\
+\midrule
+\texttt{FP16} \texttt{Polar-APE6} feature tensors ($M_r, M_i$) & $8.5\,\mathrm{GiB}$ \\
+Release MG solve scratch before \texttt{QUDA} force/drift & $23.3\,\mathrm{GiB}$ \\
+Scoped temporary \texttt{QUDA} gauge fields & $9.0\,\mathrm{GiB}$ \\
+Disk-backed Metropolis backup (\texttt{POSIX\_FADV\_DONTNEED}) & $9.0\,\mathrm{GiB}$ \\
+Trim Krylov workspace pool ($4 \to 3$ slots) + leak fix & $2.5\,\mathrm{GiB}$ \\
+\midrule
+\textbf{Total reclaimed} & $\mathbf{\sim 52.3\,\mathrm{GiB}}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Training and Solver Hyperparameters}
+
+Both \texttt{EXP19B} (Isotropic 4D Axial ViT + FiLM head, $19{,}548{,}128$ params) and \texttt{EXP22} (Stock All-to-All ViT + linear unpatchify, $19{,}455{,}072$ params) were trained with AdamW ($\mathrm{lr} = 8\times 10^{-4}$, cosine decay, seed $0$, $1{,}500$ steps, $57\,\mathrm{min}$ on GB10) on $318$ dynamical $32^4$ ($\beta = 5.60, \kappa_{\mathrm{sea}} = 0.1560$) configurations using random hypercubic $16^4$ ($75\%$) and $24^4$ ($25\%$) crops and $K = 6$ IR test vectors per step (zero coherence smoothness penalty).
+Two-level MG uses $4^4$ blocks ($N_c = 12$: $6+6$ chiral modes), \texttt{RB-SOR} fine smoothing, exact Galerkin $\Dc = P^\dagger D P$, and outer \texttt{FP64} defect correction to relative residual $10^{-8}$ (MD forces) and $10^{-10}$ (Hamiltonian endpoints).
+
+% ==============================================================================
+\section{Blackwell Roofline and \texttt{NVFP4} Format Details}
+\label{app:blackwell}
+% ==============================================================================
+
+Blackwell's native \texttt{NVFP4} format~\cite{nvidia_blackwell2024,nvidia_nvfp4_2025} encodes values in 4-bit \texttt{E2M1} floating point ($1$ sign bit, $2$ exponent bits, $1$ mantissa bit) using two-level micro-block scaling, with one shared \texttt{FP8} (\texttt{E4M3}) scale factor per $16$ contiguous elements plus a tensor-level \texttt{FP32} scale ($4.5$ effective bits per value).
+Relative to \texttt{FP16}, \texttt{NVFP4} cuts off-chip memory traffic by $\sim 3.5\times$ while preserving local dynamic range far better than coarse-block power-of-two scaling (such as OCP \texttt{MXFP4} with block-32 \texttt{E8M0} scales~\cite{rouhani2023mx}) or uniform 4-bit integers, and doubles peak fifth-generation Tensor Core dense GEMM throughput over \texttt{FP8} ($4\times$ over \texttt{FP16}).
+In our current custom CUDA V-cycle, we use Blackwell's hardware \texttt{E2M1} conversion intrinsics with a fixed global scale ($6.0$) for unitary gauge links $U$ ($4.0$ bits/value) and per-$4^4$-block-column \texttt{FP32} scaling for the prolongator $P$. Implementing finer $16$-element \texttt{E4M3} micro-block scaling inside the V-cycle remains straightforward future headroom to curb 4-bit quantization noise at extreme $\kappa$.
+
+For reference, on the $128\,\mathrm{GB}$ \texttt{GB10} DGX Spark~\cite{nvidia_gb10_2025} ($273\,\mathrm{GB/s}$ unified \texttt{LPDDR5X}), the published dense \texttt{NVFP4} peak is $500\,\mathrm{TFLOP/s}$ ($1{,}830\,\mathrm{FLOP/byte}$), with $2\times$-per-format scaling implying $\sim 250\,\mathrm{TFLOP/s}$ (\texttt{FP8}) and $\sim 125\,\mathrm{TFLOP/s}$ (\texttt{FP16}/\texttt{BF16}).
+On datacenter Blackwell \texttt{HGX B200} GPUs~\cite{nvidia_blackwell2024} ($7.7\,\mathrm{TB/s}$ \texttt{HBM3e}; $8\,\mathrm{TB/s}$ on \texttt{GB200}), dense Tensor Core peaks scale from $2.25\,\mathrm{PFLOP/s}$ (\texttt{FP16}, $\sim 290\,\mathrm{FLOP/byte}$) to $4.5\,\mathrm{PFLOP/s}$ (\texttt{FP8}, $\sim 585\,\mathrm{FLOP/byte}$) and $9.0\,\mathrm{PFLOP/s}$ (\texttt{NVFP4}, $\sim 1{,}170\,\mathrm{FLOP/byte}$).
+Although \texttt{GB10} (\texttt{sm\_121}) and \texttt{B200} (\texttt{sm\_100}) differ in low-level PTX MMA instructions and memory hierarchy, both sit two orders of magnitude above the $\sim 1\,\mathrm{FLOP/byte}$ arithmetic intensity of $1$-RHS four-dimensional Wilson-Dirac stencils, so both halves of our method (dense Tensor Core prolongator setup and sub-8-bit V-cycle bandwidth compression) transfer directly across the Blackwell family.
+In our current implementation, hardware 4-bit \texttt{FP4} (\texttt{E2M1}) compresses the bandwidth-bound V-cycle working set while the \textsc{Gauge-RICE} Transformer GEMMs execute in \texttt{BF16} with \texttt{FP32} accumulation on Tensor Cores ($22.5$--$27.1\,\mathrm{TFLOP/s}$ measured across $32^4$--$64^4$, finishing in $6.7$--$129\,\mathrm{ms}$). Quantizing the Transformer weights themselves to \texttt{FP8} or \texttt{NVFP4} remains straightforward future headroom.
+
+% ==============================================================================
+\section{Physics-Gated Ablation and Optimization Ledger (\texttt{EXP01}--\texttt{EXP22})}
+\label{app:autoresearch}
+% ==============================================================================
+
+The Isotropic 4D Axial ViT and two-track \textsc{Gauge-RICE} boundary architecture were developed through a structured $22$-experiment physics-gated optimization loop (fixed-budget propose, train, evaluate, and keep/revert iterations against a locked benchmark, tracked in a frozen append-only ledger of $169$ logged evaluations across $66$ tagged runs).
+Training used $318$ dynamical $32^4$ configurations ($\beta = 5.60, \kappa_{\mathrm{sea}} = 0.1560$) drawn strictly from two independent HMC chains (\texttt{chain-above}), while all candidate evaluation used $64$ strictly held-out $32^4$ configurations from two separate HMC chains (\texttt{chain-below}, plus $16$ held-out configurations for the near-critical $\kappa_{\mathrm{val}} = 0.1602$ stress suite).
+
+Every candidate architecture or solver modification had to clear four mandatory gates before promotion.
+First, \textit{local $\SU(3)$ gauge equivariance} required $\epsilon_{\mathrm{equiv}} < 10^{-5}$ in \texttt{FP32} under an arbitrary $8V$-parameter Haar-random site-local gauge transformation $\Omega(x)$ applied to the full end-to-end preconditioner $\Gamma[U^\Omega](\Omega v) = \Omega(\Gamma[U]v)$.
+Second, \textit{exact solver convergence} required relative true residual $\|b - D[U]x\|_2 / \|b\|_2 \le 10^{-6}$ (or $\le 10^{-8}$--$10^{-10}$ inside outer \texttt{FP64} HMC defect correction) across all held-out configurations and valence masses $\kappa \in [0.1560, 0.1602]$.
+Third, \textit{end-to-end walltime gain} required lower total \texttt{setup + solve} walltime on \texttt{GB10} than the active baseline, rejecting models whose setup overhead outweighed iteration savings.
+Fourth, \textit{zero-shot volume stability} required stable convergence and bounded memory footprint when transferred without retraining to $48^4$, $56^4$, and $64^4$ lattices.
+
+The optimization progressed through four phases, producing both architectural improvements and diagnostic negative results. Each individual experiment (\texttt{EXP01}--\texttt{EXP22}) is cataloged in Table~\ref{tab:autoresearch_ledger} and summarized by phase below.
+
+\smallskip
+\noindent\textit{Phase 1 (Classical baselines and zero-weight \texttt{Polar-APE6} tree, \texttt{EXP01}--\texttt{EXP04}).}
+Starting from native \texttt{sm\_121} even-odd CG (\texttt{EXP01}, $293.7$ iters / $1.82\,\mathrm{s}$ at $\kappa = 0.1560$), raw-link $4^4$ spanning-tree MG (\texttt{EXP02}) cut iterations to $90.8$ and exposed a row-wise Gram-Schmidt left-$\SU(3)$ covariance bug ($\epsilon_{\mathrm{equiv}} = 0.59$). Moving the raw-link tree solver to pure CUDA with bi-unitarily covariant $10$-step Newton-Schulz polar projection plus $\det^{-1/3}$ phase normalization (\texttt{EXP03}) restored exact equivariance ($\epsilon_{\mathrm{equiv}} = 4.09\times 10^{-4}$ with \texttt{FP16} $P_h$, tightening to $1.21\times 10^{-6}$ in \texttt{FP32} in \texttt{EXP04}) and cut setup from $682$ to $113.5\,\mathrm{ms}$.
+Building the spanning tree from \texttt{Polar-APE6} links without neural weights (\texttt{EXP04}, $107\,\mathrm{ms}$ setup) cut $\kappa = 0.1560$ iterations to $23.5$ ($14.2$ on the $64$-config suite with tuned smoothing), confirming that geometric parallel transport handles heavy-quark modes alone.
+However, \texttt{EXP04} failed chiral convergence at $\kappa = 0.1601$ ($59/64$ pass, $\max r = 1.43\times 10^{-5}$), establishing the need for learned IR modes.
+
+\begin{table*}[t]
+\centering
+\renewcommand{\arraystretch}{0.90}
+\caption{Complete experiment-by-experiment ledger of the $22$-experiment physics-gated optimization loop (\texttt{EXP01}--\texttt{EXP22}) on Blackwell \texttt{GB10} ($\beta = 5.60$). All held-out $32^4$ gate evaluations use configurations from independent HMC chains excluded from training.}
+\label{tab:autoresearch_ledger}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllc@{}}
+\toprule
+Experiment & Hypothesis / Configuration Tested & Key Quantitative Result & Decision \\
+\midrule
+\texttt{EXP01} & Native \texttt{sm\_121} unpreconditioned EO-CG baseline & $32^4$ ($\kappa=0.1560$): $293.7$ iters, $1.82\,\mathrm{s}$ & \textsc{Baseline} \\
+\texttt{EXP02} & Raw-link $4^4$ block-local tree MG (Python coarse) & $90.8$ iters ($\kappa=0.1560$); exposed Gram-Schmidt bug ($\epsilon_{\mathrm{equiv}}=0.59$) & \textsc{Diagnostic} \\
+\texttt{EXP03} & Pure-CUDA $4^4$ tree MG + $10$-step NS Polar projection & Setup $682 \to 113.5\,\mathrm{ms}$; restored equivariance ($4.09\times 10^{-4}$ \texttt{FP16}, $1.21\times 10^{-6}$ \texttt{EXP04}) & \textsc{Keep} \\
+\texttt{EXP04} & Zero-weight \texttt{Polar-APE6} tree baseline ($N_c=12$) & $\kappa=0.1560$: $23.5$ ($14.2$) iters; $\kappa=0.1601$: $59/64$ fail ($1.43\times 10^{-5}$) & \textsc{Baseline} \\
+\texttt{EXP05} & Fine-grid matrix-mixing net + probe Rayleigh-Ritz loss & $\kappa=0.1595$ regression ($64$ vs.\ $41$ iters); boundary starvation ($1.353$); $14.15\,\mathrm{s}$ at $6.1\,\mathrm{M}$ & \textsc{Revert} \\
+\texttt{EXP06} & Coarse-grid two-track ViT ($1.16\,\mathrm{M}$, $w_{\mathrm{coh}}=0.5$) & $26\times$ faster fwd ($14.15 \to 0.54\,\mathrm{s}$ at $6.6\,\mathrm{M}$); $64/64$ pass; $|P|_{\mathrm{int}}/|P|_{\mathrm{bnd}}=1.396$ & \textsc{Keep} \\
+\texttt{EXP07} & Doubled coarse basis $N_c=24$ anchored on \texttt{APE6} ($w_{\mathrm{coh}}=0$) & Cured boundary starvation ($0.974$), fewer iters, but L2 spill slowed solve ($11.63\,\mathrm{s}$) & \textsc{Revert} \\
+\texttt{EXP08} & $N_c=12$, $19.55\,\mathrm{M}$, pure Eq.~\eqref{eq:ir_loss}, \texttt{RB-SOR} (no RoPE) & $64/64$ at $\kappa=0.1601$ ($47.6$ iters, $3.41\,\mathrm{s}$); $16/16$ at $\kappa=0.1602$ ($67.3$ iters) & \textsc{Keep} \\
+\texttt{EXP09} & Larger capacity ($42.7\,\mathrm{M}$) + hard-chiral curriculum & Underperformed $19.55\,\mathrm{M}$ at $\kappa=0.1601$ ($55.1$ vs.\ $47.6$ iters) & \textsc{Revert} \\
+\texttt{EXP10} & Smaller capacity ($6.6\,\mathrm{M}$) at fixed $N_c=12$ & Underperformed $19.55\,\mathrm{M}$ at $\kappa=0.1601$ ($52.0$ vs.\ $47.6$ iters), confirming $19.55\,\mathrm{M}$ knee & \textsc{Revert} \\
+\texttt{EXP11} & Multi-seed ($3$ seeds) and $128$-config held-out audit & Confirmed reproducible convergence ($49.9$ iters across $128$ configs at $\kappa=0.1601$) & \textsc{Verified} \\
+\texttt{EXP12} & Live $32^4$ dynamical HMC integration check & Confirmed stable exact-\texttt{FP64} live $32^4$ HMC integration & \textsc{Verified} \\
+\texttt{EXP13} & Neural modes padded into \texttt{QUDA-MG} ($n_{\mathrm{vec}}=24$, \texttt{13D/E}) & $5.2$--$7.3\,\mathrm{s}$ setup; slower than native $N_c=12$ V-cycle ($0.24$--$2.00\,\mathrm{s}$) & \textsc{Revert} \\
+\texttt{EXP14A}--\texttt{C} & Legacy integer periodic RoPE ($k \le L_b/2$, axial \& 2D-plane) & Nyquist aliasing on $L_b=4$ crops; regressed at $\kappa=0.1602$ ($75.4$--$94.2$ vs.\ $67.3$ iters) & \textsc{Revert} \\
+\texttt{EXP15} & Zero-shot volume transfer benchmark on \texttt{tiled\_32} $48^4$/$64^4$ & Early scaling probe (superseded by native $48^4$/$64^4$ pinned-\texttt{QUDA} Table~\ref{tab:precision}) & \textsc{Verified} \\
+\texttt{EXP16A/B} & Sub-Nyquist 4D Physical-Scale RoPE (axial vs.\ 2D-plane) & Eliminated Nyquist aliasing; axial (\texttt{16A}) beat 2D-plane (\texttt{16B}) at $\kappa=0.1602$ ($69.6$ vs.\ $71.4$) & \textsc{Keep} \\
+\texttt{EXP17} & C++/cuBLAS \texttt{FP8}/4-bit \texttt{FP4} V-cycle + CUDA graphs & $32^4$ ($\kappa=0.1602$): $2.92\,\mathrm{s}$; $48^4$: $9.49\,\mathrm{s}$ ($32$ iters, $29.2\,\mathrm{GiB}$ RAM) & \textsc{Keep} \\
+\texttt{EXP18} & Exact \texttt{FP64}-refined live HMC reversibility (\texttt{FP4+INT8Q}) & Eq.\ $\kappa=0.1560$ rev.\ $\mathrm{rms}(\delta U)=9.04\times 10^{-11}$; mm.\ $\kappa=0.1595$ $58.17 \to 32.05\,\mathrm{s}$ ($1.82\times$) & \textsc{Keep} \\
+\texttt{EXP19A} & Equal-step ($1{,}500$-step) no-RoPE 4D Axial ablation & $64^4$ (\texttt{tiled\_32}, $\kappa=0.1602$, \texttt{FP8}): $68$ iters ($64.15\,\mathrm{s}$), establishing RoPE baseline & \textsc{Ablation} \\
+\texttt{EXP19B} & Primary $19.55\,\mathrm{M}$ 4D Axial ViT + Physical-Scale RoPE & $64^4$: $61$ iters \texttt{FP8} ($58.65\,\mathrm{s}$), $82$ \texttt{FP4} ($2.05\times$ vs.\ \texttt{EXP08}); $27$ live $56^4$ HMC trajs & \textsc{Primary} \\
+\texttt{EXP20} & Unified-memory optimizations ($-52.3\,\mathrm{GiB}$) + $64^4$ HMC & $64^4$ setup $6.89 \to 6.14\,\mathrm{s}$; live $64^4$ Hasenbusch HMC ($31.2\,\mathrm{min/traj}$ vs.\ $38.9\,\mathrm{m}$ \texttt{QUDA}) & \textsc{Keep} \\
+\texttt{EXP21} & Zero-shot $48^4$ 2-chain dynamical HMC ($\kappa=0.1580$) & $540$ trajs ($27{,}504$ exact solves), $0$ breakdowns ($\sim 64\,\mathrm{GiB}$ peak) & \textsc{Verified} \\
+\texttt{EXP22} & Parameter-matched ($19.46\,\mathrm{M}$) Stock All-to-All ViT ablation & Pure-PyTorch: $\epsilon_{\mathrm{equiv}}=1.65\times 10^{-6}$, $1.82\times$/$1.84\times$ slower fwd, $O(N^2)$ wall at $64^4$ & \textsc{Ablation} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\smallskip
+\noindent\textit{Phase 2 (Fine-grid bandwidth wall and Rayleigh-Ritz boundary starvation, \texttt{EXP05}--\texttt{EXP06}).}
+The first neural prototype (\texttt{EXP05}, $31.7\mathrm{K}$ parameters, fine-grid per-layer matrix mixing trained with an independent-probe Rayleigh-Ritz loss $\|D P z\|_2^2$) beat \texttt{EXP04} at heavy mass ($\kappa = 0.1560$, $13$ vs.\ $14$ iters) but degraded sharply near the chiral limit ($\kappa = 0.1595$, $64$ vs.\ $41$ iters; stalled at $\kappa = 0.1601$) while taking $2.88\,\mathrm{s}$ per forward pass.
+Two root-cause diagnostics drove the transition to our final architecture.
+First, \emph{Rayleigh-Ritz boundary starvation} arose because uncorrelated random probe signs across adjacent $4^4$ blocks incentivized the network to push $+35.3\%$ excess norm into block interiors ($|P|_{\mathrm{int}}/|P|_{\mathrm{bnd}} = 1.353$ vs.\ $1.000$ for \texttt{EXP04}), weakening inter-block coarse hopping once $\xi > 4$.
+Even a coherent smoothness penalty ($w_{\mathrm{coh}} = 0.5$ in \texttt{EXP06}) still produced $|P|_{\mathrm{int}}/|P|_{\mathrm{bnd}} = 1.396$. Removing the smoothness penalty entirely ($w_{\mathrm{coh}} = 0$, pure Eq.~\eqref{eq:ir_loss}) eliminated boundary starvation ($|P|_{\mathrm{int}}/|P|_{\mathrm{bnd}} = 0.974$ in \texttt{EXP07}, $1.196$ in \texttt{EXP19B}).
+Second, \emph{the fine-grid bandwidth wall} forced the coarse two-track split. Scaling the fine-grid matrix-mixing network to $6.1\,\mathrm{M}$ parameters required $14.15\,\mathrm{s}$ per $32^4$ forward pass on \texttt{GB10} ($273\,\mathrm{GB/s}$).
+Moving the Transformer onto the $256\times$-smaller coarse grid $\Lambda_c$ with the two-track bypass for $M_a(x)$ (\texttt{EXP06}) cut $32^4$ PyTorch forward time by $26\times$ to $535.6\,\mathrm{ms}$ at $6.61\,\mathrm{M}$ parameters ($556.8\,\mathrm{ms}$ at $19.55\,\mathrm{M}$, later $111.9\,\mathrm{ms}$ in C++/cuBLAS \texttt{BF16}), while replacing GPU eigendecomposition ($88.2\,\mathrm{ms}$) with $12$-step Newton-Schulz polar orthonormalization ($5.43\,\mathrm{ms}$) and eager feature extraction ($1.45\,\mathrm{s}$) with fused CUDA feature extraction ($\sim 3\,\mathrm{ms}$).
+
+\smallskip
+\noindent\textit{Phase 3 (Coarse basis width, capacity knee, and smoother co-design, \texttt{EXP07}--\texttt{EXP13}).}
+Doubling the coarse basis to $N_c = 24$ anchored on \texttt{APE6} (\texttt{EXP07}, $6.61\,\mathrm{M}$ parameters) lowered iteration counts ($11.3$ at $\kappa = 0.1560$, $85.8$ at $\kappa = 0.1601$) but tripled coarse assembly and solve time ($821\,\mathrm{ms}$ setup, $11.63\,\mathrm{s}$ at $\kappa = 0.1601$) by spilling out of L2 cache.
+Fixing $N_c = 12$ ($6+6$ chiral modes) with \texttt{RB-SOR} smoothing, pure Eq.~\eqref{eq:ir_loss} loss, and $19.55\,\mathrm{M}$ parameters (\texttt{EXP08}) cleared $64/64$ at $\kappa = 0.1601$ ($47.6$ iters, $3.41\,\mathrm{s}$) and $16/16$ at $\kappa = 0.1602$ ($67.3$ iters, $4.66\,\mathrm{s}$).
+Both larger ($42.7\,\mathrm{M}$, \texttt{EXP09}, $55.1$ iters) and smaller ($6.6\,\mathrm{M}$, \texttt{EXP10}, $52.0$ iters) capacities underperformed $19.55\,\mathrm{M}$ at $\kappa = 0.1601$. Next, \texttt{EXP11} verified multi-seed (three seeds) and $128$-config held-out stability ($49.9$ iters), and \texttt{EXP12} validated live $32^4$ HMC. Finally, \texttt{EXP13} found that padding $N_c = 12$ into \texttt{QUDA-MG}'s $24$-vector coarse operator ($5.2$--$7.3\,\mathrm{s}$ setup) was slower than our native $N_c = 12$ V-cycle.
+
+\smallskip
+\noindent\textit{Phase 4 (Physical-Scale RoPE, Blackwell reduced precision, unified-memory optimizations, and Stock ViT ablation, \texttt{EXP14}--\texttt{EXP22}).}
+Legacy integer periodic RoPE (\texttt{EXP14A/B/C}, rounding frequencies up to $k = L_b/2$) aliased on $L_b = 4$ crops and regressed at $\kappa = 0.1602$ ($75.4$--$94.2$ iters vs.\ $67.3$ no-RoPE; reverted).
+\texttt{EXP15} established zero-shot transfer of the \texttt{EXP08} model to $48^4$ ($31$ iters) and $64^4$ reference baselines, after which \texttt{EXP16A/B} introduced sub-Nyquist 4D Physical-Scale RoPE [Eqs.~\eqref{eq:rope_band}--\eqref{eq:rope_quant}], eliminating aliasing on multi-scale $16^4$/$24^4$ crops.
+\texttt{EXP17} built the reduced-precision C++/cuBLAS \texttt{FP8}/4-bit \texttt{FP4} V-cycle and \texttt{EXP18} verified exact \texttt{FP64} HMC symplectic reversibility ($\mathrm{rms}(\delta U) = 9.04\times 10^{-11}$).
+Equal-step $1{,}500$-step comparison (\texttt{EXP19A} no-RoPE vs.\ \texttt{EXP19B} Physical-Scale Axial RoPE) confirmed that \texttt{EXP19B} improves $64^4$ ($\kappa = 0.1602$) solves ($61$ vs.\ $68$ iters in \texttt{FP8}, $58.65$ vs.\ $64.15\,\mathrm{s}$), cuts \texttt{FP4+INT8Q} iterations by $2.05\times$ vs.\ \texttt{EXP08} ($82$ vs.\ $168$ iters; $63.83$ vs.\ $123.93\,\mathrm{s}$), and ran $27$ live $56^4$ HMC trajectories without breakdowns.
+Finally, \texttt{EXP20} reclaimed $52.3\,\mathrm{GiB}$ on $64^4$ (Appendix~\ref{app:impl}) to enable live $64^4$ Hasenbusch HMC. Following that, \texttt{EXP21} deployed \texttt{EXP19B} zero-shot into live $48^4$ two-chain dynamical HMC and hadron spectroscopy, and \texttt{EXP22} trained the parameter-matched ($19.46\,\mathrm{M}$) Stock All-to-All ViT ablation reported in Sec.~\ref{sec:results}.
+
+% ==============================================================================
+\begin{thebibliography}{99}
+
+\bibitem{wilson1974}
+K.~G.~Wilson,
+Confinement of quarks,
+\href{https://doi.org/10.1103/PhysRevD.10.2445}{Phys.\ Rev.\ D \textbf{10}, 2445 (1974)}.
+
+\bibitem{duane1987}
+S.~Duane, A.~D.~Kennedy, B.~J.~Pendleton, and D.~Roweth,
+Hybrid Monte Carlo,
+\href{https://doi.org/10.1016/0370-2693(87)91197-X}{Phys.\ Lett.\ B \textbf{195}, 216 (1987)}.
+
+\bibitem{gattringer2010}
+C.~Gattringer and C.~B.~Lang,
+\textit{Quantum Chromodynamics on the Lattice: An Introductory Presentation},
+Lecture Notes in Physics Vol.~788 (Springer, Berlin, 2010),
+\href{https://doi.org/10.1007/978-3-642-01850-3}{doi:10.1007/978-3-642-01850-3}.
+
+\bibitem{degrand1990}
+T.~A.~DeGrand and P.~Rossi,
+Conditioning techniques for dynamical fermions,
+\href{https://doi.org/10.1016/0010-4655(90)90006-M}{Comput.\ Phys.\ Commun.\ \textbf{60}, 211 (1990)}.
+
+\bibitem{luscher2007}
+M.~L\"uscher,
+Local coherence and deflation of the low quark modes in lattice QCD,
+\href{https://doi.org/10.1088/1126-6708/2007/07/081}{JHEP \textbf{07} (2007) 081},
+\href{https://arxiv.org/abs/0706.2298}{arXiv:0706.2298 [hep-lat]}.
+
+\bibitem{frommer2014}
+A.~Frommer, K.~Kahl, S.~Krieg, B.~Leder, and M.~Rottmann,
+Adaptive Aggregation-Based Domain Decomposition Multigrid for the Lattice Wilson-Dirac Operator,
+\href{https://doi.org/10.1137/130919507}{SIAM J.\ Sci.\ Comput.\ \textbf{36}, A1581 (2014)},
+\href{https://arxiv.org/abs/1303.1377}{arXiv:1303.1377 [hep-lat]}.
+
+\bibitem{clark2010}
+M.~A.~Clark, R.~Babich, K.~Barros, R.~C.~Brower, and C.~Rebbi,
+Solving Lattice QCD systems of equations using mixed precision solvers on GPUs,
+\href{https://doi.org/10.1016/j.cpc.2010.05.002}{Comput.\ Phys.\ Commun.\ \textbf{181}, 1517 (2010)},
+\href{https://arxiv.org/abs/0911.3191}{arXiv:0911.3191 [hep-lat]};
+\texttt{QUDA} repository: \url{https://github.com/lattice/quda}.
+
+\bibitem{tu2021}
+J.~Tu, M.~A.~Clark, C.~Jung, and R.~D.~Mawhinney,
+Solving DWF Dirac Equation Using Multi-splitting Preconditioned Conjugate Gradient with Tensor Cores on NVIDIA GPUs,
+in \textit{Proceedings of the Platform for Advanced Scientific Computing Conference (PASC '21)} (ACM, 2021),
+\href{https://doi.org/10.1145/3468267.3470613}{Article~9, pp.~1--11},
+\href{https://arxiv.org/abs/2104.05615}{arXiv:2104.05615 [hep-lat]}.
+
+\bibitem{clark2023bang}
+M.~A.~Clark, D.~Howarth, J.~Tu, M.~Wagner, and E.~Weinberg,
+Maximizing the Bang Per Bit,
+\href{https://doi.org/10.22323/1.430.0338}{\textit{Proc.\ Sci.} \textbf{LATTICE2022}, 338 (2023)},
+\href{https://arxiv.org/abs/2302.09224}{arXiv:2302.09224 [hep-lat]}.
+
+\bibitem{brannick2008}
+J.~Brannick, R.~C.~Brower, M.~A.~Clark, J.~C.~Osborn, and C.~Rebbi,
+Adaptive Multigrid Algorithm for Lattice QCD,
+\href{https://doi.org/10.1103/PhysRevLett.100.041601}{Phys.\ Rev.\ Lett.\ \textbf{100}, 041601 (2008)},
+\href{https://arxiv.org/abs/0707.4018}{arXiv:0707.4018 [hep-lat]}.
+
+\bibitem{babich2010}
+R.~Babich, J.~Brannick, R.~C.~Brower, M.~A.~Clark, T.~A.~Manteuffel, S.~F.~McCormick, J.~C.~Osborn, and C.~Rebbi,
+Adaptive Multigrid Algorithm for the Lattice Wilson-Dirac Operator,
+\href{https://doi.org/10.1103/PhysRevLett.105.201602}{Phys.\ Rev.\ Lett.\ \textbf{105}, 201602 (2010)},
+\href{https://arxiv.org/abs/1005.3043}{arXiv:1005.3043 [hep-lat]}.
+
+\bibitem{clark2016}
+M.~A.~Clark, B.~Jo\'o, A.~Strelchenko, M.~Cheng, A.~Gambhir, and R.~C.~Brower,
+Accelerating Lattice QCD Multigrid on GPUs Using Fine-Grained Parallelization,
+in \textit{Proceedings of SC16: International Conference for High Performance Computing, Networking, Storage and Analysis} (IEEE, 2016), \href{https://doi.org/10.1109/SC.2016.67}{pp.~795--806},
+\href{https://arxiv.org/abs/1612.07873}{arXiv:1612.07873 [hep-lat]}.
+
+\bibitem{nvidia_gb10_2025}
+NVIDIA Corporation,
+NVIDIA GB10 Grace Blackwell Superchip White Paper (\texttt{WP-12718-001\_v02}) and DGX Spark Datasheet (2025--2026),
+\url{https://www.nvidia.com/en-us/products/workstations/dgx-spark/} (accessed December 2026).
+
+\bibitem{nvidia_blackwell2024}
+NVIDIA Corporation,
+NVIDIA Blackwell Architecture Technical Brief, Version~1.0 (2024) and NVIDIA Blackwell Datasheet (Doc.~4204213, 2025),
+\url{https://www.nvidia.com/en-us/data-center/technologies/blackwell-architecture/};
+datasheet PDF: \url{https://dam-cdn.nvd.orangelogic.com/AssetLink/y441155802qub41q118b2852i557jem5.pdf} (accessed December 2026).
+
+\bibitem{nvidia_nvfp4_2025}
+NVIDIA \textit{et al.},
+Pretraining Large Language Models with NVFP4,
+\href{https://arxiv.org/abs/2509.25149}{arXiv:2509.25149 [cs.LG]} (2025).
+
+\bibitem{dao2022flash}
+T.~Dao, D.~Y.~Fu, S.~Ermon, A.~Rudra, and C.~R\'e,
+FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness,
+in \textit{Advances in Neural Information Processing Systems (NeurIPS)} \textbf{35}, 16344--16359 (2022),
+\href{https://arxiv.org/abs/2205.14135}{arXiv:2205.14135 [cs.LG]}.
+
+\bibitem{rouhani2023mx}
+B.~Darvish~Rouhani \textit{et al.},
+Microscaling Data Formats for Deep Learning,
+\href{https://arxiv.org/abs/2310.10537}{arXiv:2310.10537 [cs.LG]} (2023).
+
+\bibitem{bacchio2016}
+S.~Bacchio, C.~Alexandrou, J.~Finkenrath, A.~Frommer, K.~Kahl, and M.~Rottmann,
+DDalphaAMG for Twisted Mass Fermions,
+\href{https://doi.org/10.22323/1.256.0259}{\textit{Proc.\ Sci.} \textbf{LATTICE2016}, 259 (2016)},
+\href{https://arxiv.org/abs/1611.01034}{arXiv:1611.01034 [hep-lat]}.
+
+\bibitem{sun2026}
+Y.~Sun, S.~Eswar, Y.~Lin, W.~Detmold, P.~Shanahan, Y.~Liu, X.~Li, and P.~Balaprakash,
+Matrix-free Neural Preconditioner for the Dirac Operator in Lattice Gauge Theory,
+\href{https://doi.org/10.1145/3841473}{ACM Trans.\ AI Sci.\ \textbf{1}, No.~1 (2026)},
+\href{https://arxiv.org/abs/2509.10378}{arXiv:2509.10378 [hep-lat]}.
+
+\bibitem{lehner2024}
+C.~Lehner and T.~Wettig,
+Gauge-equivariant pooling layers for preconditioners in lattice QCD,
+\href{https://doi.org/10.1103/PhysRevD.110.034517}{Phys.\ Rev.\ D \textbf{110}, 034517 (2024)},
+\href{https://arxiv.org/abs/2304.10438}{arXiv:2304.10438 [hep-lat]}.
+
+\bibitem{pfahler2026}
+S.~Pfahler, D.~Kn\"uttel, C.~Lehner, and T.~Wettig,
+A novel gauge-equivariant neural-network architecture for preconditioners in lattice QCD,
+\href{https://doi.org/10.22323/1.518.0027}{\textit{Proc.\ Sci.} \textbf{LATTICE2025}, 027 (2026)},
+\href{https://arxiv.org/abs/2602.23840}{arXiv:2602.23840 [hep-lat]}.
+
+\bibitem{favoni2022}
+M.~Favoni, A.~Ipp, D.~I.~M\"uller, and D.~Schuh,
+Lattice Gauge Equivariant Convolutional Neural Networks,
+\href{https://doi.org/10.1103/PhysRevLett.128.032003}{Phys.\ Rev.\ Lett.\ \textbf{128}, 032003 (2022)},
+\href{https://arxiv.org/abs/2012.12901}{arXiv:2012.12901 [hep-lat]}.
+
+\bibitem{nagai2025cask}
+Y.~Nagai, H.~Ohno, and A.~Tomiya,
+CASK: A Gauge Covariant Transformer for Lattice Gauge Theory,
+\href{https://doi.org/10.22323/1.466.0030}{\textit{Proc.\ Sci.} \textbf{LATTICE2024}, 030 (2025)},
+\href{https://arxiv.org/abs/2501.16955}{arXiv:2501.16955 [hep-lat]}.
+
+\bibitem{gajula2026}
+M.~Gajula, K.~Gonzalez, B.~Lasscock, and A.~Valenciano,
+Physical Cross-Modal Masked Autoencoding for Seismic-to-Well Representation Learning,
+\href{https://arxiv.org/abs/2609.36193}{arXiv:2609.36193 [cs.LG]} (2026).
+
+\bibitem{lasscock2026image}
+B.~G.~Lasscock, M.~Gajula, K.~Gonzalez, B.~Michell, and A.~Valenciano,
+Towards a Cross-Modal Masked Autoencoder for Subsurface Data,
+\textit{SEG/AAPG International Meeting for Applied Geoscience \& Energy (IMAGE 2026) Expanded Abstracts} (2026),
+\url{https://www.tgs.com/hubfs/Image%202026/cm_mae_image2026_v3_final.pdf}.
+
+\bibitem{ho2019axial}
+J.~Ho, N.~Kalchbrenner, D.~Weissenborn, and T.~Salimans,
+Axial Attention in Multidimensional Transformers,
+\href{https://arxiv.org/abs/1912.12180}{arXiv:1912.12180 [cs.CV]} (2019).
+
+\bibitem{li2023factformer}
+Z.~Li, D.~Shu, and A.~Barati~Farimani,
+Scalable Transformer for PDE Surrogate Modeling,
+in \textit{Advances in Neural Information Processing Systems (NeurIPS)} \textbf{36}, 28010--28039 (2023),
+\href{https://arxiv.org/abs/2305.17560}{arXiv:2305.17560 [cs.LG]}.
+
+\bibitem{perez2018film}
+E.~Perez, F.~Strub, H.~de~Vries, V.~Dumoulin, and A.~Courville,
+FiLM: Visual Reasoning with a General Conditioning Layer,
+in \textit{Proceedings of the AAAI Conference on Artificial Intelligence} \textbf{32}, 3942--3951 (2018),
+\href{https://arxiv.org/abs/1709.07871}{arXiv:1709.07871 [cs.CV]}.
+
+\bibitem{eicker1999}
+N.~Eicker \textit{et al.} (SESAM Collaboration),
+Light and strange hadron spectroscopy with dynamical Wilson fermions,
+\href{https://doi.org/10.1103/PhysRevD.59.014509}{Phys.\ Rev.\ D \textbf{59}, 014509 (1999)},
+\href{https://arxiv.org/abs/hep-lat/9806027}{arXiv:hep-lat/9806027}.
+
+\bibitem{orth2005}
+B.~Orth, Th.~Lippert, and K.~Schilling,
+Finite-size effects in lattice QCD with dynamical Wilson fermions,
+\href{https://doi.org/10.1103/PhysRevD.72.014503}{Phys.\ Rev.\ D \textbf{72}, 014503 (2005)},
+\href{https://arxiv.org/abs/hep-lat/0503016}{arXiv:hep-lat/0503016}.
+
+\bibitem{abbott2022}
+R.~Abbott \textit{et al.},
+Gauge-equivariant flow models for sampling in lattice field theories with pseudofermions,
+\href{https://doi.org/10.1103/PhysRevD.106.074506}{Phys.\ Rev.\ D \textbf{106}, 074506 (2022)},
+\href{https://arxiv.org/abs/2207.08945}{arXiv:2207.08945 [hep-lat]}.
+
+\bibitem{atlas2026}
+K.~Park \textit{et al.} (Atlas Team, World Labs),
+Atlas: Autoregressive View Synthesis from Reconstruction to Generation,
+\href{https://arxiv.org/abs/2612.12474}{arXiv:2612.12474 [cs.CV]} (2026).
+
+\bibitem{albanese1987}
+M.~Albanese \textit{et al.} (APE Collaboration),
+Glueball masses and string tension in lattice QCD,
+\href{https://doi.org/10.1016/0370-2693(87)91160-9}{Phys.\ Lett.\ B \textbf{192}, 163 (1987)}.
+
+\bibitem{hasenbusch2001}
+M.~Hasenbusch,
+Speeding up the Hybrid-Monte-Carlo algorithm for dynamical fermions,
+\href{https://doi.org/10.1016/S0370-2693(01)01102-9}{Phys.\ Lett.\ B \textbf{519}, 177 (2001)},
+\href{https://arxiv.org/abs/hep-lat/0107019}{arXiv:hep-lat/0107019}.
+
+\bibitem{luscher2010flow}
+M.~L\"uscher,
+Properties and uses of the Wilson flow in lattice QCD,
+\href{https://doi.org/10.1007/JHEP08(2010)071}{JHEP \textbf{08} (2010) 071},
+\href{https://arxiv.org/abs/1006.4518}{arXiv:1006.4518 [hep-lat]}.
+
+\bibitem{borsanyi2012w0}
+S.~Bors\'anyi \textit{et al.} (BMW Collaboration),
+High-precision scale setting in lattice QCD,
+\href{https://doi.org/10.1007/JHEP09(2012)010}{JHEP \textbf{09} (2012) 010},
+\href{https://arxiv.org/abs/1203.4469}{arXiv:1203.4469 [hep-lat]}.
+
+\end{thebibliography}
+
+\end{document}
